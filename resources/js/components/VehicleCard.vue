@@ -279,6 +279,10 @@ const customInteriorPhotos = {
         '/images/vehicles/interiors/fortuner-driver-view.png',
         '/images/vehicles/interiors/fortuner-seven-seater.png',
     ],
+    'Toyota|Vios|2023': [
+        '/images/vehicles/interiors/vios-cockpit.png',
+        '/images/vehicles/interiors/vios-rear-seats.png',
+    ],
     'Honda|Civic|2023': [
         '/images/vehicles/interiors/civic-rear-seat.png',
         '/images/vehicles/interiors/civic-city-cockpit.png',
