@@ -279,6 +279,10 @@ const customInteriorPhotos = {
         '/images/vehicles/interiors/fortuner-driver-view.png',
         '/images/vehicles/interiors/fortuner-seven-seater.png',
     ],
+    'Honda|Civic|2023': [
+        '/images/vehicles/interiors/civic-rear-seat.png',
+        '/images/vehicles/interiors/civic-city-cockpit.png',
+    ],
     'Ford|Everest|2024': [
         '/images/vehicles/interiors/everest-rear-seats.png',
         '/images/vehicles/interiors/everest-cockpit.png',
