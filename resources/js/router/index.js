@@ -16,6 +16,7 @@ import RentalsPage from '@/pages/admin/RentalsPage.vue';
 import PaymentsPage from '@/pages/admin/PaymentsPage.vue';
 import MaintenancePage from '@/pages/admin/MaintenancePage.vue';
 import ReportsPage from '@/pages/admin/ReportsPage.vue';
+import SecurityLogsPage from '@/pages/admin/SecurityLogsPage.vue';
 
 const routes = [
     {
@@ -112,6 +113,12 @@ const routes = [
                 name: 'admin.reports',
                 component: ReportsPage,
                 meta: { title: 'Admin - Reports', pageTitle: 'Reports' },
+            },
+            {
+                path: 'security',
+                name: 'admin.security',
+                component: SecurityLogsPage,
+                meta: { title: 'Admin - Security Logs', pageTitle: 'Security Logs' },
             },
         ],
     },

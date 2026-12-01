@@ -7,25 +7,28 @@ use App\Http\Controllers\Api\MaintenanceController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\RentalController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\SecurityLogController;
 use App\Http\Controllers\Api\VehicleCategoryController;
 use App\Http\Controllers\Api\VehicleController;
 use Illuminate\Support\Facades\Route;
 
 // Public routes (no authentication required)
-Route::post('/login', [AuthController::class, 'login']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
 Route::get('/categories', [VehicleCategoryController::class, 'index']);
 Route::get('/vehicles', [VehicleController::class, 'index']);
 Route::get('/vehicles/{vehicle}', [VehicleController::class, 'show']);
 
-Route::post('/bookings', [BookingController::class, 'store']);
-Route::post('/bookings/track', [BookingController::class, 'track']);
-Route::get('/bookings/{referenceCode}/receipt', [BookingController::class, 'receipt']);
+Route::post('/bookings', [BookingController::class, 'store'])->middleware('throttle:booking-submit');
+Route::post('/bookings/track', [BookingController::class, 'track'])->middleware('throttle:public-lookup');
+Route::get('/bookings/{referenceCode}/receipt', [BookingController::class, 'receipt'])->middleware('throttle:public-lookup');
 
 // Protected admin routes
-Route::middleware('auth:sanctum')->prefix('admin')->group(function () {
+Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/change-password', [AuthController::class, 'changePassword'])->middleware('throttle:password-change');
+    Route::get('/security-logs', [SecurityLogController::class, 'index']);
 
     Route::get('/dashboard', [DashboardController::class, 'index']);
 

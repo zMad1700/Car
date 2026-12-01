@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -51,6 +52,16 @@ class PaymentController extends Controller
         ]);
 
         $payment->load(['booking.customer', 'booking.vehicle']);
+
+        SecurityLogger::log(
+            $request,
+            'payment_recorded',
+            "Recorded {$payment->type} payment ({$payment->receipt_number}) of PHP " . number_format((float) $payment->amount, 2) . '.',
+            'info',
+            $request->user(),
+            null,
+            ['payment_id' => $payment->id, 'booking_id' => $payment->booking_id]
+        );
 
         return response()->json($payment, 201);
     }

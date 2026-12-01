@@ -25,6 +25,17 @@
                     </div>
 
                     <v-alert
+                        v-if="sessionNotice"
+                        type="warning"
+                        variant="tonal"
+                        density="compact"
+                        class="mb-4"
+                        icon="mdi-timer-lock-outline"
+                    >
+                        {{ sessionNotice }}
+                    </v-alert>
+
+                    <v-alert
                         v-if="errorMessage"
                         type="error"
                         variant="tonal"
@@ -92,13 +103,20 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+
+const sessionNotice = computed(() => {
+    if (route.query.reason === 'timeout') {
+        return 'Your admin session timed out due to inactivity. Please sign in again.';
+    }
+    return '';
+});
 
 const formRef = ref(null);
 const formValid = ref(false);

@@ -109,6 +109,9 @@ class BackendApiTest extends TestCase
             'method' => 'gcash',
         ]);
 
+        $receiptToken = $bookingRes->json('receipt_token');
+        $this->assertNotEmpty($receiptToken);
+
         $referenceCode = $bookingRes->json('reference_code');
         $this->assertMatchesRegularExpression('/^BK-\d{8}-[A-Z0-9]{4}$/', $referenceCode);
 
@@ -141,9 +144,15 @@ class BackendApiTest extends TestCase
         ])->assertStatus(200)
             ->assertJsonPath('reference_code', $referenceCode);
 
-        // Receipt endpoint
+        // Receipt endpoint masks PII without signed token, and reveals full PII with receipt_token
         $this->getJson('/api/bookings/' . $referenceCode . '/receipt')
             ->assertStatus(200)
+            ->assertJsonPath('privacy_masked', true)
+            ->assertJsonPath('customer.address', 'Hidden for privacy (verify via Track Booking)');
+
+        $this->getJson('/api/bookings/' . $referenceCode . '/receipt?token=' . urlencode($receiptToken))
+            ->assertStatus(200)
+            ->assertJsonPath('privacy_masked', false)
             ->assertJsonPath('customer.email', 'juan@gmail.com');
 
         // Admin workflow: confirm (sends receipt email) -> release -> return late -> payment -> maintenance -> dashboard & reports
@@ -299,5 +308,103 @@ class BackendApiTest extends TestCase
                 && str_contains($html, 'The submitted address information is invalid.')
                 && str_contains($html, 'Refund Issued');
         });
+    }
+
+    public function test_security_middleware_honeypot_rate_limiting_password_change_and_audit_logs(): void
+    {
+        $admin = User::factory()->admin()->create([
+            'email' => 'secadmin@carrental.com',
+            'password' => 'password123',
+        ]);
+
+        $staff = User::factory()->create([
+            'email' => 'secstaff@carrental.com',
+            'password' => 'password123',
+            'role' => 'staff',
+        ]);
+
+        // Security headers on responses
+        $this->getJson('/api/vehicles')
+            ->assertStatus(200)
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        // EnsureAdmin middleware rejects authenticated non-admin users on /api/admin/*
+        $staffToken = $staff->createToken('staff-token')->plainTextToken;
+        $this->withToken($staffToken)->getJson('/api/admin/dashboard')->assertStatus(403);
+        $staff->tokens()->delete();
+        $this->app['auth']->forgetGuards();
+
+        // Booking honeypot blocks spam bots and records warning log
+        $category = VehicleCategory::factory()->create(['name' => 'Van']);
+        $vehicle = Vehicle::factory()->create(['category_id' => $category->id, 'status' => 'available']);
+
+        $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Bot User',
+            'address' => 'Spam Ave',
+            'contact_number' => '09170000001',
+            'email' => 'bot@example.com',
+            'pickup_date' => now()->addDay()->toDateTimeString(),
+            'return_date' => now()->addDays(2)->toDateTimeString(),
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+            'website' => 'https://spam-link.example',
+        ])->assertStatus(422);
+
+        $this->assertDatabaseHas('security_logs', [
+            'event' => 'booking_spam_blocked',
+            'severity' => 'warning',
+        ]);
+
+        // Login rate limiting triggers 429 after 5 failed attempts
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/login', [
+                'email' => 'throttle@carrental.com',
+                'password' => 'wrong-pass',
+            ])->assertStatus(401);
+        }
+
+        $this->postJson('/api/login', [
+            'email' => 'throttle@carrental.com',
+            'password' => 'wrong-pass',
+        ])->assertStatus(429);
+
+        // Admin login -> change password -> verify audit log endpoint
+        $loginRes = $this->postJson('/api/login', [
+            'email' => $admin->email,
+            'password' => 'password123',
+        ])->assertStatus(200);
+
+        $oldToken = $loginRes->json('token');
+
+        $changeRes = $this->withToken($oldToken)->postJson('/api/admin/change-password', [
+            'current_password' => 'password123',
+            'password' => 'StrongPass2026',
+            'password_confirmation' => 'StrongPass2026',
+        ])->assertStatus(200);
+
+        $newToken = $changeRes->json('token');
+        $this->assertNotEmpty($newToken);
+        $this->assertNotSame($oldToken, $newToken);
+
+        // Previous personal access token must be deleted from DB and rejected
+        $this->assertDatabaseCount('personal_access_tokens', 1);
+        $this->app['auth']->forgetGuards();
+        $this->withToken($oldToken)->getJson('/api/admin/dashboard')->assertStatus(401);
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($newToken)->getJson('/api/admin/security-logs')
+            ->assertStatus(200)
+            ->assertJsonStructure([
+                'summary' => ['total_events', 'failed_logins_24h', 'warnings_count', 'token_ttl_minutes'],
+                'logs',
+            ]);
+
+        $this->assertDatabaseHas('security_logs', [
+            'event' => 'password_changed',
+            'user_id' => $admin->id,
+        ]);
     }
 }

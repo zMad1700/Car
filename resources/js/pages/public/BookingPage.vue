@@ -34,6 +34,19 @@
                     </v-alert>
 
                     <v-form ref="formRef" @submit.prevent="openPaymentModal">
+                        <!-- Anti-spam honeypot field (hidden from real users) -->
+                        <div style="position: absolute; left: -9999px; opacity: 0; height: 0; overflow: hidden;" aria-hidden="true">
+                            <label for="booking-website">Leave this blank</label>
+                            <input
+                                id="booking-website"
+                                v-model="form.website"
+                                type="text"
+                                name="website"
+                                tabindex="-1"
+                                autocomplete="off"
+                            />
+                        </div>
+
                         <v-select
                             v-model="form.vehicle_id"
                             :items="availableVehicles"
@@ -389,6 +402,7 @@ const form = reactive({
     downpayment_amount: 500,
     downpayment_method: 'gcash',
     terms_accepted: false,
+    website: '',
 });
 
 const availableVehicles = computed(() =>
@@ -496,12 +510,14 @@ async function submitBooking() {
             terms_accepted: form.terms_accepted,
             downpayment_amount: form.downpayment_amount,
             downpayment_method: form.downpayment_method,
+            website: form.website,
         });
 
         paymentDialog.value = false;
         await router.push({
             name: 'receipt',
             params: { referenceCode: data.reference_code },
+            query: data.receipt_token ? { token: data.receipt_token } : undefined,
         });
     } catch (error) {
         const errors = error.response?.data?.errors;

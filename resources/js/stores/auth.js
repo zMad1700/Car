@@ -57,6 +57,14 @@ export const useAuthStore = defineStore('auth', () => {
         }
     }
 
+    async function changePassword(payload) {
+        const { data } = await api.post('/admin/change-password', payload);
+        if (data.token) {
+            setToken(data.token);
+        }
+        return data;
+    }
+
     async function logout() {
         try {
             if (token.value) {
@@ -79,6 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
         clearAuth,
         login,
         fetchUser,
+        changePassword,
         logout,
     };
 });

@@ -25,6 +25,17 @@
             </div>
 
             <v-alert
+                v-if="booking.privacy_masked"
+                type="info"
+                variant="tonal"
+                density="compact"
+                class="mb-5 d-print-none"
+                icon="mdi-shield-account-outline"
+            >
+                Sensitive customer contact details are masked for privacy. Use <strong>Track Booking</strong> with your email to view complete details.
+            </v-alert>
+
+            <v-alert
                 :type="booking.status === 'confirmed' ? 'success' : (booking.status === 'cancelled' ? 'error' : 'info')"
                 variant="tonal"
                 density="comfortable"
@@ -241,7 +252,9 @@ async function fetchReceipt() {
     loading.value = true;
     error.value = '';
     try {
-        const { data } = await api.get(`/bookings/${route.params.referenceCode}/receipt`);
+        const { data } = await api.get(`/bookings/${route.params.referenceCode}/receipt`, {
+            params: route.query.token ? { token: route.query.token } : {},
+        });
         booking.value = data;
     } catch (err) {
         error.value = err.response?.data?.message || 'Booking receipt not found.';

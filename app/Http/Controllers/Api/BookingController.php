@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\EmailLog;
 use App\Models\Payment;
 use App\Models\Vehicle;
+use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -52,6 +53,21 @@ class BookingController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($request->filled('website')) {
+            SecurityLogger::log(
+                $request,
+                'booking_spam_blocked',
+                'Blocked automated booking submission via honeypot field.',
+                'warning',
+                null,
+                $request->input('email')
+            );
+
+            return response()->json([
+                'message' => 'Booking submission rejected.',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'vehicle_id' => ['required', 'exists:vehicles,id'],
             'name' => ['required', 'string', 'max:255'],
@@ -133,6 +149,7 @@ class BookingController extends Controller
         });
 
         $booking->load(['customer', 'vehicle.category', 'payments']);
+        $booking->setAttribute('receipt_token', $this->generateReceiptToken($booking));
 
         return response()->json($booking, 201);
     }
@@ -144,13 +161,25 @@ class BookingController extends Controller
         return response()->json($booking);
     }
 
-    public function receipt(string $referenceCode): JsonResponse
+    public function receipt(Request $request, string $referenceCode): JsonResponse
     {
         $booking = Booking::with(['customer', 'vehicle.category', 'payments'])
             ->where('reference_code', strtoupper(trim($referenceCode)))
             ->firstOrFail();
 
-        return response()->json($booking);
+        $providedToken = (string) $request->query('token', '');
+        $expectedToken = $this->generateReceiptToken($booking);
+        $isAdmin = (bool) $request->user('sanctum')?->isAdmin();
+        $isVerified = $isAdmin || ($providedToken !== '' && hash_equals($expectedToken, $providedToken));
+
+        $payload = $booking->toArray();
+        $payload['privacy_masked'] = ! $isVerified;
+
+        if (! $isVerified && isset($payload['customer'])) {
+            $payload['customer'] = $this->maskCustomerPii($payload['customer']);
+        }
+
+        return response()->json($payload);
     }
 
     public function track(Request $request): JsonResponse
@@ -176,7 +205,7 @@ class BookingController extends Controller
         return response()->json($booking);
     }
 
-    public function confirm(Booking $booking): JsonResponse
+    public function confirm(Request $request, Booking $booking): JsonResponse
     {
         if ($booking->status !== 'pending') {
             return response()->json([
@@ -197,6 +226,16 @@ class BookingController extends Controller
         $this->sendBookingEmail(
             $booking,
             "Car Rental Booking Confirmed - {$booking->reference_code}"
+        );
+
+        SecurityLogger::log(
+            $request,
+            'booking_confirmed',
+            "Confirmed booking {$booking->reference_code} for {$booking->customer?->name}.",
+            'info',
+            $request->user(),
+            null,
+            ['booking_id' => $booking->id]
         );
 
         return response()->json($booking);
@@ -264,7 +303,49 @@ class BookingController extends Controller
             "Car Rental Booking Cancelled - {$booking->reference_code}"
         );
 
+        SecurityLogger::log(
+            $request,
+            'booking_cancelled',
+            "Cancelled booking {$booking->reference_code}" . (! empty($validated['issue_refund']) ? ' with simulated refund' : '') . '.',
+            'warning',
+            $request->user(),
+            null,
+            [
+                'booking_id' => $booking->id,
+                'issue_refund' => ! empty($validated['issue_refund']),
+                'cancellation_reason' => $booking->cancellation_reason,
+            ]
+        );
+
         return response()->json($booking);
+    }
+
+    private function generateReceiptToken(Booking $booking): string
+    {
+        $email = strtolower((string) $booking->customer?->email);
+
+        return hash_hmac('sha256', $booking->reference_code . '|' . $email, (string) config('app.key'));
+    }
+
+    private function maskCustomerPii(array $customer): array
+    {
+        $email = (string) ($customer['email'] ?? '');
+        if (str_contains($email, '@')) {
+            [$local, $domain] = explode('@', $email, 2);
+            $prefix = substr($local, 0, min(2, strlen($local)));
+            $customer['email'] = $prefix . str_repeat('*', max(3, strlen($local) - strlen($prefix))) . '@' . $domain;
+        }
+
+        $phone = (string) ($customer['contact_number'] ?? '');
+        if (strlen($phone) > 4) {
+            $customer['contact_number'] = str_repeat('*', strlen($phone) - 4) . substr($phone, -4);
+        }
+
+        if (! empty($customer['address'])) {
+            $customer['address'] = 'Hidden for privacy (verify via Track Booking)';
+        }
+
+        return $customer;
     }
 
     private function hasOverlappingBooking(int $vehicleId, Carbon $pickupDate, Carbon $returnDate): bool

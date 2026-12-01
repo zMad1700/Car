@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Maintenance;
 use App\Models\Rental;
+use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -71,6 +72,16 @@ class RentalController extends Controller
 
         $rental->load(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
 
+        SecurityLogger::log(
+            $request,
+            'rental_released',
+            "Released vehicle for booking {$booking->reference_code}.",
+            'info',
+            $request->user(),
+            null,
+            ['booking_id' => $booking->id, 'rental_id' => $rental->id]
+        );
+
         return response()->json($rental, 201);
     }
 
@@ -130,6 +141,16 @@ class RentalController extends Controller
         });
 
         $rental->load(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
+
+        SecurityLogger::log(
+            $request,
+            'rental_returned',
+            "Returned vehicle for booking {$rental->booking->reference_code}" . ($penaltyAmount > 0 ? ' (Penalty: PHP ' . number_format($penaltyAmount, 2) . ')' : '') . '.',
+            $penaltyAmount > 0 ? 'warning' : 'info',
+            $request->user(),
+            null,
+            ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $penaltyAmount]
+        );
 
         return response()->json($rental);
     }

@@ -50,6 +50,16 @@
                 <v-divider style="border-color: rgba(198, 161, 91, 0.2);" />
                 <div class="pa-4 d-flex flex-column ga-2">
                     <v-btn
+                        variant="outlined"
+                        color="white"
+                        block
+                        size="small"
+                        prepend-icon="mdi-key-change"
+                        @click="openPasswordDialog"
+                    >
+                        Change Password
+                    </v-btn>
+                    <v-btn
                         to="/"
                         variant="outlined"
                         color="secondary"
@@ -78,6 +88,16 @@
             <v-toolbar-title class="font-display text-h5 font-weight-bold" style="color: #101D32;">
                 {{ pageTitle }}
             </v-toolbar-title>
+            <v-spacer />
+            <v-chip
+                size="small"
+                color="success"
+                variant="tonal"
+                prepend-icon="mdi-shield-check-outline"
+                class="mr-4 d-none d-sm-inline-flex"
+            >
+                Auto-Lock Active
+            </v-chip>
         </v-app-bar>
 
         <v-main class="bg-background">
@@ -85,18 +105,120 @@
                 <router-view />
             </v-container>
         </v-main>
+
+        <!-- Change Password Dialog -->
+        <v-dialog v-model="passwordDialog" max-width="460" persistent>
+            <v-card class="luxury-card" style="border-top: 4px solid #C6A15B !important;">
+                <v-card-title class="pa-5 d-flex align-center justify-space-between">
+                    <div>
+                        <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.12em;">
+                            Account Security
+                        </div>
+                        <div class="font-display text-h5 font-weight-bold" style="color: #101D32;">
+                            Change Admin Password
+                        </div>
+                    </div>
+                    <v-btn icon="mdi-close" variant="text" size="small" @click="passwordDialog = false" />
+                </v-card-title>
+                <v-divider style="border-color: #EFECE6;" />
+
+                <v-card-text class="pa-5">
+                    <v-alert v-if="passwordError" type="error" variant="tonal" density="compact" class="mb-4">
+                        {{ passwordError }}
+                    </v-alert>
+                    <v-alert v-if="passwordSuccess" type="success" variant="tonal" density="compact" class="mb-4">
+                        {{ passwordSuccess }}
+                    </v-alert>
+
+                    <v-form ref="passwordFormRef" @submit.prevent="submitPasswordChange">
+                        <v-text-field
+                            v-model="passwordForm.current_password"
+                            label="Current Password *"
+                            :type="showCurrent ? 'text' : 'password'"
+                            prepend-inner-icon="mdi-lock-outline"
+                            :append-inner-icon="showCurrent ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+                            density="comfortable"
+                            :rules="[(v) => !!v || 'Current password is required.']"
+                            class="mb-3"
+                            @click:append-inner="showCurrent = !showCurrent"
+                        />
+                        <v-text-field
+                            v-model="passwordForm.password"
+                            label="New Password *"
+                            :type="showNew ? 'text' : 'password'"
+                            prepend-inner-icon="mdi-lock-plus-outline"
+                            :append-inner-icon="showNew ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+                            density="comfortable"
+                            :rules="newPasswordRules"
+                            hint="At least 8 characters with letters and numbers."
+                            persistent-hint
+                            class="mb-3"
+                            @click:append-inner="showNew = !showNew"
+                        />
+                        <v-text-field
+                            v-model="passwordForm.password_confirmation"
+                            label="Confirm New Password *"
+                            :type="showNew ? 'text' : 'password'"
+                            prepend-inner-icon="mdi-lock-check-outline"
+                            density="comfortable"
+                            :rules="[(v) => v === passwordForm.password || 'Passwords do not match.']"
+                        />
+                    </v-form>
+                </v-card-text>
+
+                <v-divider style="border-color: #EFECE6;" />
+                <v-card-actions class="pa-4">
+                    <v-spacer />
+                    <v-btn variant="text" color="primary" :disabled="savingPassword" @click="passwordDialog = false">
+                        Close
+                    </v-btn>
+                    <v-btn
+                        color="primary"
+                        variant="flat"
+                        :loading="savingPassword"
+                        prepend-icon="mdi-shield-key-outline"
+                        @click="submitPasswordChange"
+                    >
+                        Update Password
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-app>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+
+const IDLE_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes inactivity auto-logout
 
 const drawer = ref(true);
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+
+const passwordDialog = ref(false);
+const passwordFormRef = ref(null);
+const savingPassword = ref(false);
+const passwordError = ref('');
+const passwordSuccess = ref('');
+const showCurrent = ref(false);
+const showNew = ref(false);
+
+const passwordForm = reactive({
+    current_password: '',
+    password: '',
+    password_confirmation: '',
+});
+
+const newPasswordRules = [
+    (v) => !!v || 'New password is required.',
+    (v) => v.length >= 8 || 'Must be at least 8 characters.',
+    (v) => (/[A-Za-z]/.test(v) && /\d/.test(v)) || 'Must include both letters and numbers.',
+    (v) => v !== passwordForm.current_password || 'Must be different from current password.',
+];
 
 const navItems = [
     { title: 'Dashboard', icon: 'mdi-view-dashboard-outline', to: '/admin', exact: true },
@@ -107,14 +229,72 @@ const navItems = [
     { title: 'Payments', icon: 'mdi-cash-multiple', to: '/admin/payments', exact: false },
     { title: 'Maintenance', icon: 'mdi-wrench-outline', to: '/admin/maintenance', exact: false },
     { title: 'Reports', icon: 'mdi-chart-box-outline', to: '/admin/reports', exact: false },
+    { title: 'Security Logs', icon: 'mdi-shield-check-outline', to: '/admin/security', exact: false },
 ];
 
 const pageTitle = computed(() => route.meta.pageTitle || 'Admin Panel');
+
+let idleTimer = null;
+const activityEvents = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'];
+
+function resetIdleTimer() {
+    if (idleTimer) {
+        clearTimeout(idleTimer);
+    }
+    idleTimer = setTimeout(async () => {
+        await authStore.logout();
+        await router.push({ name: 'staff-portal', query: { reason: 'timeout' } });
+    }, IDLE_TIMEOUT_MS);
+}
+
+function openPasswordDialog() {
+    passwordError.value = '';
+    passwordSuccess.value = '';
+    passwordForm.current_password = '';
+    passwordForm.password = '';
+    passwordForm.password_confirmation = '';
+    passwordDialog.value = true;
+}
+
+async function submitPasswordChange() {
+    passwordError.value = '';
+    passwordSuccess.value = '';
+    const { valid } = await passwordFormRef.value.validate();
+    if (!valid) return;
+
+    savingPassword.value = true;
+    try {
+        const res = await authStore.changePassword({ ...passwordForm });
+        passwordSuccess.value = res.message || 'Password updated successfully.';
+        passwordForm.current_password = '';
+        passwordForm.password = '';
+        passwordForm.password_confirmation = '';
+    } catch (error) {
+        const errors = error.response?.data?.errors;
+        passwordError.value = errors
+            ? Object.values(errors).flat().join(' ')
+            : (error.response?.data?.message || 'Could not update password.');
+    } finally {
+        savingPassword.value = false;
+    }
+}
 
 async function handleLogout() {
     await authStore.logout();
     await router.push('/staff-portal');
 }
+
+onMounted(() => {
+    resetIdleTimer();
+    activityEvents.forEach((evt) => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+});
+
+onBeforeUnmount(() => {
+    if (idleTimer) {
+        clearTimeout(idleTimer);
+    }
+    activityEvents.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
+});
 </script>
 
 <style scoped>
