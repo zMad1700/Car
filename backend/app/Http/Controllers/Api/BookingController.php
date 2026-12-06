@@ -189,18 +189,141 @@ class BookingController extends Controller
             'email' => ['required', 'email'],
         ]);
 
-        $booking = Booking::with(['customer', 'vehicle.category', 'rental', 'payments'])
-            ->where('reference_code', strtoupper(trim($validated['reference_code'])))
-            ->whereHas('customer', function ($query) use ($validated) {
-                $query->whereRaw('LOWER(email) = ?', [strtolower(trim($validated['email']))]);
-            })
-            ->first();
+        $booking = $this->findVerifiedBooking($validated['reference_code'], $validated['email']);
 
         if (! $booking) {
             return response()->json([
                 'message' => 'No booking found matching that reference code and email.',
             ], 404);
         }
+
+        $booking->setAttribute('receipt_token', $this->generateReceiptToken($booking));
+
+        return response()->json($booking);
+    }
+
+    public function customerCancel(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'reference_code' => ['required', 'string'],
+            'email' => ['required', 'email'],
+            'cancellation_reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $booking = $this->findVerifiedBooking($validated['reference_code'], $validated['email']);
+
+        if (! $booking) {
+            return response()->json([
+                'message' => 'No booking found matching that reference code and email.',
+            ], 404);
+        }
+
+        if ($error = $this->cancellableError($booking)) {
+            return response()->json(['message' => $error], 422);
+        }
+
+        $reason = isset($validated['cancellation_reason']) && trim($validated['cancellation_reason']) !== ''
+            ? 'Cancelled by customer: ' . trim($validated['cancellation_reason'])
+            : 'Cancelled by customer via Track Booking.';
+
+        $this->executeCancellation($booking, $reason, true, null);
+
+        $booking->load(['customer', 'vehicle.category', 'rental', 'payments']);
+        $booking->setAttribute('receipt_token', $this->generateReceiptToken($booking));
+
+        $this->sendBookingEmail(
+            $booking,
+            "Car Rental Booking Cancelled - {$booking->reference_code}"
+        );
+
+        SecurityLogger::log(
+            $request,
+            'booking_cancelled_by_customer',
+            "Customer cancelled booking {$booking->reference_code}.",
+            'warning',
+            null,
+            $booking->customer?->email,
+            ['booking_id' => $booking->id, 'cancellation_reason' => $booking->cancellation_reason]
+        );
+
+        return response()->json($booking);
+    }
+
+    public function customerExtend(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'reference_code' => ['required', 'string'],
+            'email' => ['required', 'email'],
+            'new_return_date' => ['required', 'date'],
+        ]);
+
+        $booking = $this->findVerifiedBooking($validated['reference_code'], $validated['email']);
+
+        if (! $booking) {
+            return response()->json([
+                'message' => 'No booking found matching that reference code and email.',
+            ], 404);
+        }
+
+        if (in_array($booking->status, ['cancelled', 'completed'], true) || $booking->rental?->status === 'returned') {
+            return response()->json([
+                'message' => 'Only active, pending, or confirmed bookings can be extended.',
+            ], 422);
+        }
+
+        if ($booking->vehicle->status === 'maintenance') {
+            return response()->json([
+                'message' => 'Cannot extend booking while this vehicle is under maintenance.',
+            ], 422);
+        }
+
+        $newReturnDate = Carbon::parse($validated['new_return_date']);
+
+        if ($newReturnDate->lte($booking->return_date)) {
+            return response()->json([
+                'message' => 'New return date must be later than the current scheduled return date.',
+            ], 422);
+        }
+
+        if ($this->hasOverlappingBooking($booking->vehicle_id, $booking->pickup_date, $newReturnDate, $booking->id)) {
+            return response()->json([
+                'message' => 'Cannot extend: this vehicle is already reserved by another customer for the selected dates.',
+            ], 422);
+        }
+
+        $newTotalDays = max(1, (int) ceil($booking->pickup_date->diffInMinutes($newReturnDate) / 1440));
+        $newTotalAmount = round($newTotalDays * (float) $booking->daily_rate, 2);
+
+        $booking->update([
+            'return_date' => $newReturnDate,
+            'total_days' => $newTotalDays,
+            'total_amount' => $newTotalAmount,
+        ]);
+
+        $booking->load(['customer', 'vehicle.category', 'rental', 'payments']);
+        $booking->setAttribute('receipt_token', $this->generateReceiptToken($booking));
+
+        if ($booking->status === 'confirmed') {
+            $this->sendBookingEmail(
+                $booking,
+                "Car Rental Booking Extended - {$booking->reference_code}"
+            );
+        }
+
+        SecurityLogger::log(
+            $request,
+            'booking_extended_by_customer',
+            "Customer extended booking {$booking->reference_code} return date to {$newReturnDate->format('M d, Y h:i A')}.",
+            'info',
+            null,
+            $booking->customer?->email,
+            [
+                'booking_id' => $booking->id,
+                'new_return_date' => $newReturnDate->toIso8601String(),
+                'new_total_days' => $newTotalDays,
+                'new_total_amount' => $newTotalAmount,
+            ]
+        );
 
         return response()->json($booking);
     }
@@ -243,16 +366,8 @@ class BookingController extends Controller
 
     public function cancel(Request $request, Booking $booking): JsonResponse
     {
-        if (in_array($booking->status, ['cancelled', 'completed'], true)) {
-            return response()->json([
-                'message' => 'This booking cannot be cancelled.',
-            ], 422);
-        }
-
-        if ($booking->rental && $booking->rental->status !== 'returned') {
-            return response()->json([
-                'message' => 'Cannot cancel a booking with an active rental.',
-            ], 422);
+        if ($error = $this->cancellableError($booking)) {
+            return response()->json(['message' => $error], 422);
         }
 
         $validated = $request->validate([
@@ -261,40 +376,16 @@ class BookingController extends Controller
             'refund_method' => ['nullable', Rule::in(['cash', 'gcash', 'card'])],
         ]);
 
-        DB::transaction(function () use ($booking, $validated) {
-            $booking->update([
-                'status' => 'cancelled',
-                'cancellation_reason' => isset($validated['cancellation_reason']) && trim($validated['cancellation_reason']) !== ''
-                    ? trim($validated['cancellation_reason'])
-                    : null,
-            ]);
+        $reason = isset($validated['cancellation_reason']) && trim($validated['cancellation_reason']) !== ''
+            ? trim($validated['cancellation_reason'])
+            : null;
 
-            if (! empty($validated['issue_refund'])) {
-                $netPaid = round((float) $booking->payments()->sum('amount'), 2);
-                if ($netPaid > 0) {
-                    $defaultMethod = $booking->payments()->latest('id')->value('method') ?? 'cash';
-                    Payment::create([
-                        'booking_id' => $booking->id,
-                        'amount' => -$netPaid,
-                        'type' => 'refund',
-                        'method' => $validated['refund_method'] ?? $defaultMethod,
-                        'receipt_number' => $this->generatePaymentReceiptNumber('RFD'),
-                        'paid_at' => now(),
-                    ]);
-                }
-            }
-
-            if ($booking->vehicle->status === 'booked') {
-                $hasOtherActiveBooking = Booking::where('vehicle_id', $booking->vehicle_id)
-                    ->where('id', '!=', $booking->id)
-                    ->where('status', 'confirmed')
-                    ->exists();
-
-                if (! $hasOtherActiveBooking) {
-                    $booking->vehicle->update(['status' => 'available']);
-                }
-            }
-        });
+        $this->executeCancellation(
+            $booking,
+            $reason,
+            ! empty($validated['issue_refund']),
+            $validated['refund_method'] ?? null
+        );
 
         $booking->load(['customer', 'vehicle.category', 'payments']);
 
@@ -318,6 +409,69 @@ class BookingController extends Controller
         );
 
         return response()->json($booking);
+    }
+
+    private function findVerifiedBooking(string $referenceCode, string $email): ?Booking
+    {
+        return Booking::with(['customer', 'vehicle.category', 'rental', 'payments'])
+            ->where('reference_code', strtoupper(trim($referenceCode)))
+            ->whereHas('customer', function ($query) use ($email) {
+                $query->whereRaw('LOWER(email) = ?', [strtolower(trim($email))]);
+            })
+            ->first();
+    }
+
+    private function cancellableError(Booking $booking): ?string
+    {
+        if (in_array($booking->status, ['cancelled', 'completed'], true)) {
+            return 'This booking cannot be cancelled.';
+        }
+
+        if ($booking->rental && $booking->rental->status !== 'returned') {
+            return 'Cannot cancel a booking with an active rental.';
+        }
+
+        return null;
+    }
+
+    private function executeCancellation(
+        Booking $booking,
+        ?string $reason,
+        bool $issueRefund,
+        ?string $refundMethod
+    ): void {
+        DB::transaction(function () use ($booking, $reason, $issueRefund, $refundMethod) {
+            $booking->update([
+                'status' => 'cancelled',
+                'cancellation_reason' => $reason,
+            ]);
+
+            if ($issueRefund) {
+                $netPaid = round((float) $booking->payments()->sum('amount'), 2);
+                if ($netPaid > 0) {
+                    $defaultMethod = $booking->payments()->latest('id')->value('method') ?? 'cash';
+                    Payment::create([
+                        'booking_id' => $booking->id,
+                        'amount' => -$netPaid,
+                        'type' => 'refund',
+                        'method' => $refundMethod ?? $defaultMethod,
+                        'receipt_number' => $this->generatePaymentReceiptNumber('RFD'),
+                        'paid_at' => now(),
+                    ]);
+                }
+            }
+
+            if ($booking->vehicle->status === 'booked') {
+                $hasOtherActiveBooking = Booking::where('vehicle_id', $booking->vehicle_id)
+                    ->where('id', '!=', $booking->id)
+                    ->where('status', 'confirmed')
+                    ->exists();
+
+                if (! $hasOtherActiveBooking) {
+                    $booking->vehicle->update(['status' => 'available']);
+                }
+            }
+        });
     }
 
     private function generateReceiptToken(Booking $booking): string
@@ -348,9 +502,10 @@ class BookingController extends Controller
         return $customer;
     }
 
-    private function hasOverlappingBooking(int $vehicleId, Carbon $pickupDate, Carbon $returnDate): bool
+    private function hasOverlappingBooking(int $vehicleId, Carbon $pickupDate, Carbon $returnDate, ?int $excludeBookingId = null): bool
     {
         return Booking::where('vehicle_id', $vehicleId)
+            ->when($excludeBookingId, fn ($q) => $q->where('id', '!=', $excludeBookingId))
             ->where('status', '!=', 'cancelled')
             ->where('pickup_date', '<', $returnDate)
             ->where('return_date', '>', $pickupDate)

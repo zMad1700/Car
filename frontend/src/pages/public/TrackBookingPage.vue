@@ -84,6 +84,18 @@
             </div>
 
             <v-alert
+                v-if="actionNotice"
+                type="success"
+                variant="tonal"
+                border="start"
+                class="mb-5"
+                closable
+                @click:close="actionNotice = ''"
+            >
+                {{ actionNotice }}
+            </v-alert>
+
+            <v-alert
                 v-if="booking.status === 'cancelled' && (booking.cancellation_reason || refundPayment)"
                 type="error"
                 variant="tonal"
@@ -161,17 +173,174 @@
                         <strong>Rental Status:</strong> <span class="text-capitalize">{{ booking.rental.status }}</span>
                     </span>
                 </div>
-                <v-btn
-                    :to="`/receipt/${booking.reference_code}`"
-                    color="secondary"
-                    variant="flat"
-                    class="font-weight-bold text-primary"
-                    prepend-icon="mdi-printer"
-                >
-                    View / Print Receipt
-                </v-btn>
+                <div class="d-flex flex-wrap align-center ga-2">
+                    <v-btn
+                        v-if="canExtend"
+                        color="primary"
+                        variant="outlined"
+                        prepend-icon="mdi-calendar-plus"
+                        @click="openExtendDialog"
+                    >
+                        Extend Dates
+                    </v-btn>
+                    <v-btn
+                        v-if="canCancel"
+                        color="error"
+                        variant="tonal"
+                        prepend-icon="mdi-cancel"
+                        @click="openCancelDialog"
+                    >
+                        Cancel Booking
+                    </v-btn>
+                    <v-btn
+                        :to="{
+                            name: 'receipt',
+                            params: { referenceCode: booking.reference_code },
+                            query: booking.receipt_token ? { token: booking.receipt_token } : undefined,
+                        }"
+                        color="secondary"
+                        variant="flat"
+                        class="font-weight-bold text-primary"
+                        prepend-icon="mdi-printer"
+                    >
+                        View / Print Receipt
+                    </v-btn>
+                </div>
             </div>
         </v-card>
+
+        <!-- Extend Return Date Dialog -->
+        <v-dialog v-model="extendDialog" max-width="500" persistent>
+            <v-card class="luxury-card" style="border-top: 4px solid #C6A15B !important;">
+                <v-card-title class="pa-5 d-flex align-center justify-space-between">
+                    <div>
+                        <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.12em;">
+                            Modify Schedule
+                        </div>
+                        <div class="font-display text-h5 font-weight-bold" style="color: #101D32;">
+                            Extend Return Date
+                        </div>
+                    </div>
+                    <v-btn icon="mdi-close" variant="text" size="small" :disabled="extendSubmitting" @click="extendDialog = false" />
+                </v-card-title>
+                <v-divider style="border-color: #EFECE6;" />
+
+                <v-card-text class="pa-5">
+                    <v-alert v-if="extendError" type="error" variant="tonal" density="compact" class="mb-4">
+                        {{ extendError }}
+                    </v-alert>
+
+                    <div class="text-body-2 mb-3" style="color: #777777;">
+                        Current Return: <strong style="color: #101D32;">{{ formatDateTime(booking?.return_date) }}</strong>
+                    </div>
+
+                    <v-form ref="extendFormRef" @submit.prevent="submitExtend">
+                        <v-text-field
+                            v-model="extendForm.new_return_date"
+                            label="New Return Date & Time *"
+                            type="datetime-local"
+                            :min="minExtendInput"
+                            prepend-inner-icon="mdi-calendar-clock"
+                            density="comfortable"
+                            :rules="extendDateRules"
+                            class="mb-4"
+                        />
+                    </v-form>
+
+                    <v-card color="primary" rounded="lg" class="pa-4 text-white" style="border-bottom: 3px solid #C6A15B;">
+                        <div class="d-flex justify-space-between text-caption mb-1" style="color: rgba(255,255,255,0.8);">
+                            <span>Updated Duration</span>
+                            <strong>{{ previewExtendDays }} day(s) (+{{ Math.max(0, previewExtendDays - Number(booking?.total_days || 0)) }} extra)</strong>
+                        </div>
+                        <div class="d-flex justify-space-between text-caption mb-1" style="color: rgba(255,255,255,0.8);">
+                            <span>Updated Total Amount</span>
+                            <strong style="color: #C6A15B;">PHP {{ formatMoney(previewExtendTotal) }}</strong>
+                        </div>
+                        <div class="d-flex justify-space-between text-caption" style="color: #A7F3D0;">
+                            <span>Updated Balance Due</span>
+                            <strong>PHP {{ formatMoney(Math.max(0, previewExtendTotal - totalPaid)) }}</strong>
+                        </div>
+                    </v-card>
+                </v-card-text>
+
+                <v-divider style="border-color: #EFECE6;" />
+                <v-card-actions class="pa-4">
+                    <v-spacer />
+                    <v-btn variant="text" color="primary" :disabled="extendSubmitting" @click="extendDialog = false">
+                        Close
+                    </v-btn>
+                    <v-btn
+                        color="primary"
+                        variant="flat"
+                        :loading="extendSubmitting"
+                        prepend-icon="mdi-check"
+                        @click="submitExtend"
+                    >
+                        Confirm Extension
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <!-- Customer Cancel Booking Dialog -->
+        <v-dialog v-model="cancelDialog" max-width="480" persistent>
+            <v-card class="luxury-card" style="border-top: 4px solid #B83B3B !important;">
+                <v-card-title class="pa-5 d-flex align-center justify-space-between">
+                    <div>
+                        <div class="text-caption font-weight-bold text-uppercase" style="color: #B83B3B; letter-spacing: 0.12em;">
+                            Reservation Cancellation
+                        </div>
+                        <div class="font-display text-h5 font-weight-bold" style="color: #101D32;">
+                            Cancel Booking?
+                        </div>
+                    </div>
+                    <v-btn icon="mdi-close" variant="text" size="small" :disabled="cancelSubmitting" @click="cancelDialog = false" />
+                </v-card-title>
+                <v-divider style="border-color: #EFECE6;" />
+
+                <v-card-text class="pa-5">
+                    <v-alert v-if="cancelError" type="error" variant="tonal" density="compact" class="mb-4">
+                        {{ cancelError }}
+                    </v-alert>
+
+                    <p class="text-body-2 mb-3" style="color: #101D32;">
+                        Are you sure you want to cancel booking <strong>{{ booking?.reference_code }}</strong> for
+                        <strong>{{ booking?.vehicle?.brand }} {{ booking?.vehicle?.model }}</strong>?
+                    </p>
+
+                    <v-alert v-if="totalPaid > 0" type="info" variant="tonal" density="compact" class="mb-4">
+                        Your paid deposit of <strong>PHP {{ formatMoney(totalPaid) }}</strong> will automatically receive a simulated refund record and cancellation confirmation email.
+                    </v-alert>
+
+                    <v-textarea
+                        v-model="cancelReason"
+                        label="Reason for Cancellation (Optional)"
+                        placeholder="e.g. Change of travel plans or wrong dates..."
+                        rows="3"
+                        auto-grow
+                        density="comfortable"
+                        hide-details
+                    />
+                </v-card-text>
+
+                <v-divider style="border-color: #EFECE6;" />
+                <v-card-actions class="pa-4">
+                    <v-spacer />
+                    <v-btn variant="text" color="primary" :disabled="cancelSubmitting" @click="cancelDialog = false">
+                        Keep Booking
+                    </v-btn>
+                    <v-btn
+                        color="error"
+                        variant="flat"
+                        :loading="cancelSubmitting"
+                        prepend-icon="mdi-cancel"
+                        @click="submitCancel"
+                    >
+                        Yes, Cancel Booking
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-container>
 </template>
 
@@ -183,7 +352,64 @@ import BookingStatusChip from '@/components/BookingStatusChip.vue';
 const formRef = ref(null);
 const searching = ref(false);
 const errorMessage = ref('');
+const actionNotice = ref('');
 const booking = ref(null);
+
+const extendDialog = ref(false);
+const extendFormRef = ref(null);
+const extendSubmitting = ref(false);
+const extendError = ref('');
+const extendForm = reactive({
+    new_return_date: '',
+});
+
+const cancelDialog = ref(false);
+const cancelSubmitting = ref(false);
+const cancelError = ref('');
+const cancelReason = ref('');
+
+const canExtend = computed(() => {
+    if (!booking.value) return false;
+    const validStatus = ['pending', 'confirmed'].includes(booking.value.status);
+    const notReturned = booking.value.rental?.status !== 'returned';
+    return validStatus && notReturned;
+});
+
+const canCancel = computed(() => {
+    if (!booking.value) return false;
+    const validStatus = ['pending', 'confirmed'].includes(booking.value.status);
+    const noActiveRental = !booking.value.rental || booking.value.rental.status === 'returned';
+    return validStatus && noActiveRental;
+});
+
+function toDateTimeLocal(dateInput) {
+    if (!dateInput) return '';
+    const d = new Date(dateInput);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const minExtendInput = computed(() => toDateTimeLocal(booking.value?.return_date));
+
+const previewExtendDays = computed(() => {
+    if (!booking.value?.pickup_date || !extendForm.new_return_date) {
+        return Number(booking.value?.total_days || 1);
+    }
+    const start = new Date(booking.value.pickup_date);
+    const end = new Date(extendForm.new_return_date);
+    const diffMs = end - start;
+    if (Number.isNaN(diffMs) || diffMs <= 0) return Number(booking.value.total_days || 1);
+    return Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+});
+
+const previewExtendTotal = computed(() =>
+    previewExtendDays.value * Number(booking.value?.daily_rate || 0)
+);
+
+const extendDateRules = [
+    (v) => !!v || 'New return date and time is required.',
+    (v) => !booking.value?.return_date || new Date(v) > new Date(booking.value.return_date) || 'New return date must be later than current return date.',
+];
 
 const totalPaid = computed(() =>
     (booking.value?.payments || [])
@@ -229,6 +455,7 @@ function formatDateTime(value) {
 
 async function trackBooking() {
     errorMessage.value = '';
+    actionNotice.value = '';
     booking.value = null;
 
     const { valid } = await formRef.value.validate();
@@ -246,6 +473,64 @@ async function trackBooking() {
             error.response?.data?.message || 'No matching booking found for that reference code and email.';
     } finally {
         searching.value = false;
+    }
+}
+
+function openExtendDialog() {
+    extendError.value = '';
+    const nextDay = new Date(booking.value.return_date);
+    nextDay.setDate(nextDay.getDate() + 1);
+    extendForm.new_return_date = toDateTimeLocal(nextDay);
+    extendDialog.value = true;
+}
+
+async function submitExtend() {
+    extendError.value = '';
+    const { valid } = await extendFormRef.value.validate();
+    if (!valid) return;
+
+    extendSubmitting.value = true;
+    try {
+        const { data } = await api.post('/bookings/extend', {
+            reference_code: booking.value.reference_code,
+            email: form.email.trim(),
+            new_return_date: extendForm.new_return_date.replace('T', ' '),
+        });
+        booking.value = data;
+        extendDialog.value = false;
+        actionNotice.value = `Booking extended until ${formatDateTime(data.return_date)}. Updated total is PHP ${formatMoney(data.total_amount)}.`;
+    } catch (error) {
+        const errors = error.response?.data?.errors;
+        extendError.value = errors
+            ? Object.values(errors).flat().join(' ')
+            : (error.response?.data?.message || 'Unable to extend booking dates.');
+    } finally {
+        extendSubmitting.value = false;
+    }
+}
+
+function openCancelDialog() {
+    cancelError.value = '';
+    cancelReason.value = '';
+    cancelDialog.value = true;
+}
+
+async function submitCancel() {
+    cancelError.value = '';
+    cancelSubmitting.value = true;
+    try {
+        const { data } = await api.post('/bookings/cancel', {
+            reference_code: booking.value.reference_code,
+            email: form.email.trim(),
+            cancellation_reason: cancelReason.value.trim() || null,
+        });
+        booking.value = data;
+        cancelDialog.value = false;
+        actionNotice.value = 'Your booking has been cancelled and a simulated refund record has been issued.';
+    } catch (error) {
+        cancelError.value = error.response?.data?.message || 'Unable to cancel this booking.';
+    } finally {
+        cancelSubmitting.value = false;
     }
 }
 </script>

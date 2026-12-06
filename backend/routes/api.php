@@ -22,6 +22,8 @@ Route::get('/vehicles/{vehicle}', [VehicleController::class, 'show']);
 
 Route::post('/bookings', [BookingController::class, 'store'])->middleware('throttle:booking-submit');
 Route::post('/bookings/track', [BookingController::class, 'track'])->middleware('throttle:public-lookup');
+Route::post('/bookings/cancel', [BookingController::class, 'customerCancel'])->middleware('throttle:public-lookup');
+Route::post('/bookings/extend', [BookingController::class, 'customerExtend'])->middleware('throttle:public-lookup');
 Route::get('/bookings/{referenceCode}/receipt', [BookingController::class, 'receipt'])->middleware('throttle:public-lookup');
 
 // Staff Portal routes (accessible to both Admin and Employee)

@@ -557,4 +557,75 @@ class BackendApiTest extends TestCase
         $this->getJson('/api/admin/employees')->assertStatus(200);
         $this->deleteJson('/api/admin/employees/' . $createdEmp->json('id'))->assertStatus(200);
     }
+
+    public function test_customer_can_extend_and_cancel_booking_from_track_booking(): void
+    {
+        Mail::fake();
+
+        $category = VehicleCategory::factory()->create(['name' => 'SUV']);
+        $vehicle = Vehicle::factory()->create([
+            'category_id' => $category->id,
+            'daily_rate' => 3800,
+            'status' => 'available',
+        ]);
+
+        $pickup = now()->addDay()->setTime(17, 0);
+        $return = now()->addDays(2)->setTime(17, 0);
+
+        $createRes = $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Mad',
+            'address' => 'Cebu City',
+            'contact_number' => '09100316685',
+            'email' => 'kenny.toy17@gmail.com',
+            'pickup_date' => $pickup->toDateTimeString(),
+            'return_date' => $return->toDateTimeString(),
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        $referenceCode = $createRes->json('reference_code');
+        $bookingId = $createRes->json('id');
+
+        $admin = User::factory()->admin()->create();
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/bookings/{$bookingId}/confirm")->assertStatus(200);
+
+        // Wrong email cannot extend or cancel
+        $this->postJson('/api/bookings/extend', [
+            'reference_code' => $referenceCode,
+            'email' => 'intruder@gmail.com',
+            'new_return_date' => $return->copy()->addDay()->toDateTimeString(),
+        ])->assertStatus(404);
+
+        // Extend by 2 extra days -> total_days becomes 3 and total_amount becomes 11400.00
+        $this->postJson('/api/bookings/extend', [
+            'reference_code' => $referenceCode,
+            'email' => 'kenny.toy17@gmail.com',
+            'new_return_date' => $return->copy()->addDays(2)->toDateTimeString(),
+        ])->assertStatus(200)
+            ->assertJsonPath('total_days', 3)
+            ->assertJsonPath('total_amount', '11400.00');
+
+        // Customer cancels confirmed booking -> status cancelled, vehicle restored to available, simulated refund created
+        $this->postJson('/api/bookings/cancel', [
+            'reference_code' => $referenceCode,
+            'email' => 'kenny.toy17@gmail.com',
+            'cancellation_reason' => 'Flight rescheduled',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'cancelled')
+            ->assertJsonPath('cancellation_reason', 'Cancelled by customer: Flight rescheduled');
+
+        $this->assertDatabaseHas('vehicles', [
+            'id' => $vehicle->id,
+            'status' => 'available',
+        ]);
+
+        $this->assertDatabaseHas('payments', [
+            'booking_id' => $bookingId,
+            'type' => 'refund',
+            'amount' => '-500.00',
+        ]);
+    }
 }
