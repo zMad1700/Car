@@ -2,22 +2,24 @@
     <v-app>
         <v-navigation-drawer
             v-model="drawer"
+            :rail="isRail"
+            rail-width="80"
             color="#101D32"
             width="264"
             class="border-0 admin-sidebar d-print-none"
         >
             <!-- Brand Header -->
-            <div class="pa-5 d-flex align-center">
+            <div :class="isRail ? 'px-2 py-3 d-flex flex-column align-center text-center' : 'px-4 py-3 d-flex align-center'">
                 <v-avatar
                     color="rgba(198, 161, 91, 0.16)"
-                    size="42"
+                    size="38"
                     rounded="lg"
-                    class="mr-3"
+                    :class="isRail ? 'mb-1' : 'mr-3'"
                     style="border: 1px solid rgba(198, 161, 91, 0.45);"
                 >
-                    <v-icon icon="mdi-car-sports" color="#C6A15B" size="24" />
+                    <v-icon icon="mdi-car-sports" color="#C6A15B" size="22" />
                 </v-avatar>
-                <div>
+                <div v-if="!isRail">
                     <div class="font-display text-h6 font-weight-bold text-white" style="line-height: 1.15;">
                         Car Rental
                     </div>
@@ -25,15 +27,22 @@
                         Executive Suite
                     </div>
                 </div>
+                <div v-else class="font-display font-weight-bold text-white" style="font-size: 0.65rem; line-height: 1.1;">
+                    Car Rental
+                </div>
             </div>
 
             <v-divider style="border-color: rgba(198, 161, 91, 0.22);" />
 
-            <div class="px-4 pt-4 pb-1 text-caption font-weight-bold" style="color: rgba(255, 255, 255, 0.5); letter-spacing: 0.12em; text-transform: uppercase;">
+            <div
+                v-if="!isRail"
+                class="px-4 pt-3 pb-1 text-caption font-weight-bold"
+                style="color: rgba(255, 255, 255, 0.5); letter-spacing: 0.12em; text-transform: uppercase; font-size: 0.68rem !important;"
+            >
                 Management
             </div>
 
-            <v-list nav density="comfortable" class="px-3">
+            <v-list nav density="compact" :class="isRail ? 'px-2 py-2' : 'px-3 py-1'">
                 <v-list-item
                     v-for="item in navItems"
                     :key="item.to"
@@ -42,14 +51,31 @@
                     :title="item.title"
                     :exact="item.exact"
                     rounded="lg"
-                    class="mb-1 admin-nav-item"
-                />
+                    class="admin-nav-item"
+                >
+                    <v-tooltip v-if="isRail" activator="parent" location="end">
+                        {{ item.title }}
+                    </v-tooltip>
+                </v-list-item>
             </v-list>
 
             <template #append>
                 <v-divider style="border-color: rgba(198, 161, 91, 0.2);" />
-                <div class="pa-4 d-flex flex-column ga-2">
+                <div :class="isRail ? 'pa-2 d-flex flex-column align-center ga-1' : 'pa-3 d-flex flex-column ga-1'">
                     <v-btn
+                        v-if="isRail"
+                        icon
+                        variant="outlined"
+                        color="white"
+                        size="small"
+                        aria-label="Change Password"
+                        @click="openPasswordDialog"
+                    >
+                        <v-icon icon="mdi-key-change" />
+                        <v-tooltip activator="parent" location="end">Change Password</v-tooltip>
+                    </v-btn>
+                    <v-btn
+                        v-else
                         variant="outlined"
                         color="white"
                         block
@@ -59,7 +85,21 @@
                     >
                         Change Password
                     </v-btn>
+
                     <v-btn
+                        v-if="isRail"
+                        to="/"
+                        icon
+                        variant="outlined"
+                        color="secondary"
+                        size="small"
+                        aria-label="Public Site"
+                    >
+                        <v-icon icon="mdi-open-in-new" />
+                        <v-tooltip activator="parent" location="end">Public Site</v-tooltip>
+                    </v-btn>
+                    <v-btn
+                        v-else
                         to="/"
                         variant="outlined"
                         color="secondary"
@@ -69,7 +109,21 @@
                     >
                         Public Site
                     </v-btn>
+
                     <v-btn
+                        v-if="isRail"
+                        icon
+                        variant="tonal"
+                        color="error"
+                        size="small"
+                        aria-label="Logout"
+                        @click="handleLogout"
+                    >
+                        <v-icon icon="mdi-logout" />
+                        <v-tooltip activator="parent" location="end">Logout</v-tooltip>
+                    </v-btn>
+                    <v-btn
+                        v-else
                         variant="tonal"
                         color="error"
                         block
@@ -84,7 +138,7 @@
         </v-navigation-drawer>
 
         <v-app-bar color="surface" elevation="0" height="68" class="d-print-none" style="border-bottom: 1px solid #E6E4DD;">
-            <v-app-bar-nav-icon color="primary" @click="drawer = !drawer" />
+            <v-app-bar-nav-icon color="primary" @click="toggleSidebar" />
             <v-toolbar-title class="font-display text-h5 font-weight-bold" style="color: #101D32;">
                 {{ pageTitle }}
             </v-toolbar-title>
@@ -199,11 +253,25 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useDisplay } from 'vuetify';
 import { useAuthStore } from '@/stores/auth';
 
 const IDLE_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes inactivity auto-logout
 
 const drawer = ref(true);
+const rail = ref(false);
+const { mdAndUp } = useDisplay();
+const isRail = computed(() => mdAndUp.value && rail.value);
+
+function toggleSidebar() {
+    if (mdAndUp.value) {
+        rail.value = !rail.value;
+        drawer.value = true;
+    } else {
+        rail.value = false;
+        drawer.value = !drawer.value;
+    }
+}
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -312,7 +380,19 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.admin-sidebar :deep(.v-navigation-drawer__content) {
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.admin-sidebar :deep(.v-navigation-drawer__content::-webkit-scrollbar) {
+    display: none;
+}
+
 .admin-nav-item {
+    min-height: 36px !important;
+    margin-bottom: 2px;
     color: rgba(255, 255, 255, 0.84) !important;
     transition: background-color 0.2s ease, color 0.2s ease;
 }
