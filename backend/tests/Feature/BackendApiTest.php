@@ -267,6 +267,15 @@ class BackendApiTest extends TestCase
         $this->getJson('/api/admin/reports/most-rented')->assertStatus(200);
         $this->getJson('/api/admin/reports/overdue')->assertStatus(200);
 
+        // Dynamic summary report respects basis without needing any extra DB table
+        $this->getJson('/api/admin/reports/summary?period=this_month&basis=completed')
+            ->assertStatus(200)
+            ->assertJsonPath('meta.basis', 'completed')
+            ->assertJsonPath('bookings_summary.completed', 1)
+            ->assertJsonPath('financial_summary.net_cash_collected', 6500)
+            ->assertJsonPath('financial_summary.maintenance_cost', 2000)
+            ->assertJsonPath('financial_summary.net_operating_income', 4500);
+
         // Cancelling a pending booking with a comment saves cancellation_reason and includes it in the email
         $vehicle2 = Vehicle::factory()->create([
             'category_id' => $category->id,
