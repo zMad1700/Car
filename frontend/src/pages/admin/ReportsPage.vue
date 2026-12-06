@@ -13,15 +13,15 @@
                 </p>
             </div>
 
-            <div class="d-flex align-center ga-2">
+            <div class="d-flex flex-wrap align-center ga-2">
                 <v-btn
                     color="secondary"
                     variant="flat"
-                    prepend-icon="mdi-printer"
+                    prepend-icon="mdi-file-excel-outline"
                     class="font-weight-bold text-primary px-5"
-                    @click="printReport"
+                    @click="openSummaryModal"
                 >
-                    Print Report
+                    Generate Summary Report
                 </v-btn>
                 <v-btn
                     variant="outlined"
@@ -172,6 +172,22 @@
 
                 <!-- Most Rented Vehicles Tab -->
                 <v-window-item value="most-rented" class="pa-6">
+                    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4 d-print-none">
+                        <div class="text-body-2" style="color: #777777;">
+                            Basis controls whether unreturned confirmed bookings count toward rentals and revenue.
+                        </div>
+                        <v-btn-toggle
+                            v-model="mostRentedBasis"
+                            mandatory
+                            color="primary"
+                            density="compact"
+                            variant="outlined"
+                            @update:model-value="fetchMostRented"
+                        >
+                            <v-btn value="completed" size="small">Completed Only</v-btn>
+                            <v-btn value="confirmed_and_completed" size="small">Confirmed &amp; Completed</v-btn>
+                        </v-btn-toggle>
+                    </div>
                     <v-table hover>
                         <thead>
                             <tr>
@@ -272,15 +288,324 @@
                 </v-window-item>
             </v-window>
         </v-card>
+
+        <!-- Executive Summary Report Builder & Excel Export Dialog -->
+        <v-dialog v-model="summaryDialog" max-width="960" scrollable>
+            <v-card class="luxury-card" style="border-top: 4px solid #C6A15B !important;">
+                <v-card-title class="pa-5 d-flex align-center justify-space-between d-print-none">
+                    <div>
+                        <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.12em;">
+                            Submission-Ready Analytics
+                        </div>
+                        <div class="font-display text-h5 font-weight-bold" style="color: #101D32;">
+                            Generate Summary Report (Excel)
+                        </div>
+                    </div>
+                    <v-btn icon="mdi-close" variant="text" size="small" @click="summaryDialog = false" />
+                </v-card-title>
+                <v-divider class="d-print-none" style="border-color: #EFECE6;" />
+
+                <v-card-text class="pa-5">
+                    <!-- Report Configuration Controls -->
+                    <v-row dense class="mb-4 d-print-none">
+                        <v-col cols="12" sm="6" md="4">
+                            <v-select
+                                v-model="summaryFilters.period"
+                                :items="periodOptions"
+                                label="Reporting Period *"
+                                density="comfortable"
+                                hide-details
+                                @update:model-value="fetchSummaryReport"
+                            />
+                        </v-col>
+                        <v-col cols="12" sm="6" md="4">
+                            <v-select
+                                v-model="summaryFilters.basis"
+                                :items="basisOptions"
+                                label="Report Basis *"
+                                density="comfortable"
+                                hide-details
+                                @update:model-value="fetchSummaryReport"
+                            />
+                        </v-col>
+                        <v-col cols="12" md="4">
+                            <v-text-field
+                                v-model="summaryOptions.title"
+                                label="Custom Report Title (Optional)"
+                                placeholder="e.g. Monthly Summary — Dec 2026"
+                                density="comfortable"
+                                hide-details
+                            />
+                        </v-col>
+
+                        <template v-if="summaryFilters.period === 'custom'">
+                            <v-col cols="12" sm="5" class="mt-2">
+                                <v-text-field
+                                    v-model="summaryFilters.date_from"
+                                    label="From Date"
+                                    type="date"
+                                    density="comfortable"
+                                    hide-details
+                                />
+                            </v-col>
+                            <v-col cols="12" sm="5" class="mt-2">
+                                <v-text-field
+                                    v-model="summaryFilters.date_to"
+                                    label="To Date"
+                                    type="date"
+                                    density="comfortable"
+                                    hide-details
+                                />
+                            </v-col>
+                            <v-col cols="12" sm="2" class="mt-2 d-flex align-center">
+                                <v-btn color="primary" variant="flat" block @click="fetchSummaryReport">
+                                    Load
+                                </v-btn>
+                            </v-col>
+                        </template>
+
+                        <v-col cols="12" class="mt-2">
+                            <v-text-field
+                                v-model="summaryOptions.notes"
+                                label="Remarks / Management Notes (included in Excel & Print)"
+                                density="comfortable"
+                                hide-details
+                            />
+                        </v-col>
+                    </v-row>
+
+                    <v-progress-linear v-if="loadingSummary" indeterminate color="secondary" class="mb-4" />
+
+                    <v-alert v-if="summaryError" type="error" variant="tonal" density="compact" class="mb-4">
+                        {{ summaryError }}
+                    </v-alert>
+
+                    <!-- Live Summary Preview -->
+                    <div v-if="summaryData">
+                        <v-card color="primary" rounded="lg" class="pa-5 text-white mb-5" style="border-bottom: 3px solid #C6A15B;">
+                            <div class="d-flex flex-wrap justify-space-between align-start ga-3">
+                                <div>
+                                    <div class="text-caption text-uppercase font-weight-bold" style="color: #C6A15B; letter-spacing: 0.12em;">
+                                        Car Rental — Executive Summary
+                                    </div>
+                                    <div class="font-display text-h5 font-weight-bold mt-1">
+                                        {{ summaryOptions.title?.trim() || `Summary Report (${summaryData.meta?.period_label})` }}
+                                    </div>
+                                    <div class="text-caption mt-1" style="color: rgba(255,255,255,0.78);">
+                                        Period: <strong>{{ summaryData.meta?.period_label }}</strong> &bull;
+                                        Basis: <strong>{{ summaryData.meta?.basis_label }}</strong>
+                                    </div>
+                                </div>
+                                <div class="text-right text-caption" style="color: rgba(255,255,255,0.78);">
+                                    <div>Prepared by: <strong>{{ summaryData.meta?.prepared_by }}</strong></div>
+                                    <div>Generated: {{ formatDateTime(summaryData.meta?.generated_at) }}</div>
+                                </div>
+                            </div>
+                        </v-card>
+
+                        <v-row dense class="mb-4">
+                            <v-col cols="6" sm="3">
+                                <v-card variant="outlined" rounded="lg" class="pa-4 h-100" style="border-color: #E6E4DD;">
+                                    <div class="text-caption text-uppercase font-weight-bold" style="color: #777777;">Settled / Basis Bookings</div>
+                                    <div class="font-display text-h4 font-weight-bold mt-1" style="color: #101D32;">
+                                        {{ summaryData.bookings_summary?.basis_included ?? 0 }}
+                                    </div>
+                                    <div class="text-caption" style="color: #777777;">
+                                        of {{ summaryData.bookings_summary?.total ?? 0 }} total created
+                                    </div>
+                                </v-card>
+                            </v-col>
+                            <v-col cols="6" sm="3">
+                                <v-card variant="outlined" rounded="lg" class="pa-4 h-100" style="border-color: #E6E4DD;">
+                                    <div class="text-caption text-uppercase font-weight-bold" style="color: #777777;">Gross Collected</div>
+                                    <div class="font-display text-h5 font-weight-bold mt-1" style="color: #101D32;">
+                                        PHP {{ formatMoney(summaryData.financial_summary?.gross_collected) }}
+                                    </div>
+                                    <div class="text-caption" style="color: #777777;">
+                                        {{ summaryData.financial_summary?.transaction_count ?? 0 }} transaction(s)
+                                    </div>
+                                </v-card>
+                            </v-col>
+                            <v-col cols="6" sm="3">
+                                <v-card variant="outlined" rounded="lg" class="pa-4 h-100" style="border-color: #E6E4DD;">
+                                    <div class="text-caption text-uppercase font-weight-bold" style="color: #B83B3B;">Maintenance Cost</div>
+                                    <div class="font-display text-h5 font-weight-bold mt-1" style="color: #B83B3B;">
+                                        PHP {{ formatMoney(summaryData.financial_summary?.maintenance_cost) }}
+                                    </div>
+                                    <div class="text-caption" style="color: #777777;">
+                                        {{ summaryData.operations_summary?.maintenance_logs ?? 0 }} log(s) started
+                                    </div>
+                                </v-card>
+                            </v-col>
+                            <v-col cols="6" sm="3">
+                                <v-card variant="outlined" rounded="lg" class="pa-4 h-100" style="border-color: #C6A15B; background-color: #FDFBF7;">
+                                    <div class="text-caption text-uppercase font-weight-bold" style="color: #9E7B3B;">Net Operating Income</div>
+                                    <div class="font-display text-h5 font-weight-bold mt-1" style="color: #101D32;">
+                                        PHP {{ formatMoney(summaryData.financial_summary?.net_operating_income) }}
+                                    </div>
+                                    <div class="text-caption" style="color: #777777;">
+                                        Net Cash - Maintenance
+                                    </div>
+                                </v-card>
+                            </v-col>
+                        </v-row>
+
+                        <v-row dense class="mb-4">
+                            <v-col cols="12" md="6">
+                                <v-card variant="outlined" rounded="lg" class="pa-4 h-100" style="border-color: #E6E4DD;">
+                                    <div class="text-caption font-weight-bold text-uppercase mb-3" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                        Bookings &amp; Fleet Operations
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Completed Bookings</span>
+                                        <strong>{{ summaryData.bookings_summary?.completed ?? 0 }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Confirmed Bookings</span>
+                                        <strong>{{ summaryData.bookings_summary?.confirmed ?? 0 }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Pending Bookings</span>
+                                        <strong>{{ summaryData.bookings_summary?.pending ?? 0 }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-2">
+                                        <span style="color: #777777;">Cancelled Bookings</span>
+                                        <strong>{{ summaryData.bookings_summary?.cancelled ?? 0 }}</strong>
+                                    </div>
+                                    <v-divider class="my-2" style="border-color: #EFECE6;" />
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Vehicles Released / Returned</span>
+                                        <strong>{{ summaryData.operations_summary?.rentals_released ?? 0 }} / {{ summaryData.operations_summary?.rentals_returned ?? 0 }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2">
+                                        <span style="color: #777777;">Currently Overdue Rentals</span>
+                                        <strong :style="{ color: (summaryData.operations_summary?.overdue_active ?? 0) > 0 ? '#B83B3B' : '#101D32' }">
+                                            {{ summaryData.operations_summary?.overdue_active ?? 0 }}
+                                        </strong>
+                                    </div>
+                                </v-card>
+                            </v-col>
+
+                            <v-col cols="12" md="6">
+                                <v-card variant="outlined" rounded="lg" class="pa-4 h-100" style="border-color: #E6E4DD;">
+                                    <div class="text-caption font-weight-bold text-uppercase mb-3" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                        Financial Breakdown (Basis-Filtered)
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Deposits</span>
+                                        <strong>PHP {{ formatMoney(summaryData.financial_summary?.by_type?.deposit) }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Rental Payments</span>
+                                        <strong>PHP {{ formatMoney(summaryData.financial_summary?.by_type?.rental) }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span style="color: #777777;">Penalties</span>
+                                        <strong>PHP {{ formatMoney(summaryData.financial_summary?.by_type?.penalty) }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-body-2 mb-2">
+                                        <span style="color: #B83B3B;">Refunds</span>
+                                        <strong style="color: #B83B3B;">PHP {{ formatMoney(summaryData.financial_summary?.refunds) }}</strong>
+                                    </div>
+                                    <v-divider class="my-2" style="border-color: #EFECE6;" />
+                                    <div class="d-flex justify-space-between text-body-2 mb-1">
+                                        <span class="font-weight-bold" style="color: #101D32;">Net Cash Collected</span>
+                                        <strong>PHP {{ formatMoney(summaryData.financial_summary?.net_cash_collected) }}</strong>
+                                    </div>
+                                    <div class="d-flex justify-space-between text-caption mt-2" style="color: #777777;">
+                                        <span>Cash: PHP {{ formatMoney(summaryData.financial_summary?.by_method?.cash) }}</span>
+                                        <span>GCash: PHP {{ formatMoney(summaryData.financial_summary?.by_method?.gcash) }}</span>
+                                        <span>Card: PHP {{ formatMoney(summaryData.financial_summary?.by_method?.card) }}</span>
+                                    </div>
+                                </v-card>
+                            </v-col>
+                        </v-row>
+
+                        <v-alert type="info" variant="tonal" density="compact" icon="mdi-microsoft-excel" class="d-print-none">
+                            Downloading Excel generates a formatted <strong>3-sheet `.xlsx` workbook</strong>:
+                            <strong>Summary Report</strong>, <strong>Transactions</strong> ({{ summaryData.transactions?.length || 0 }} rows), and <strong>Vehicle Performance</strong>.
+                        </v-alert>
+                    </div>
+                </v-card-text>
+
+                <v-divider class="d-print-none" style="border-color: #EFECE6;" />
+                <v-card-actions class="pa-4 d-print-none">
+                    <v-btn variant="text" color="primary" @click="summaryDialog = false">
+                        Close
+                    </v-btn>
+                    <v-spacer />
+                    <v-btn
+                        variant="outlined"
+                        color="primary"
+                        prepend-icon="mdi-printer"
+                        :disabled="!summaryData"
+                        @click="printReport"
+                    >
+                        Print / PDF
+                    </v-btn>
+                    <v-btn
+                        color="success"
+                        variant="flat"
+                        prepend-icon="mdi-microsoft-excel"
+                        class="font-weight-bold px-5"
+                        :loading="exportingExcel"
+                        :disabled="!summaryData || loadingSummary"
+                        @click="downloadExcelReport"
+                    >
+                        Download Excel (.xlsx)
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="4000">
+            {{ snackbar.text }}
+        </v-snackbar>
     </div>
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import api from '@/plugins/axios';
+import { exportSummaryReportToExcel } from '@/utils/exportSummaryExcel';
 
 const activeTab = ref('income');
 const loading = ref(false);
+const mostRentedBasis = ref('completed');
+
+const summaryDialog = ref(false);
+const loadingSummary = ref(false);
+const exportingExcel = ref(false);
+const summaryError = ref('');
+const summaryData = ref(null);
+const summaryFilters = reactive({
+    period: 'this_month',
+    basis: 'completed',
+    date_from: '',
+    date_to: '',
+});
+const summaryOptions = reactive({
+    title: '',
+    notes: '',
+});
+const snackbar = reactive({
+    show: false,
+    text: '',
+    color: 'success',
+});
+
+const periodOptions = [
+    { title: 'This Month', value: 'this_month' },
+    { title: 'Last Month', value: 'last_month' },
+    { title: 'This Week', value: 'this_week' },
+    { title: 'Custom Date Range', value: 'custom' },
+    { title: 'All Time', value: 'all_time' },
+];
+
+const basisOptions = [
+    { title: 'Completed Rentals Only (Official)', value: 'completed' },
+    { title: 'Confirmed & Completed Bookings', value: 'confirmed_and_completed' },
+];
 
 const incomeFilters = reactive({
     date_from: '',
@@ -339,15 +664,67 @@ function resetIncomeFilter() {
     fetchIncome();
 }
 
+async function fetchMostRented() {
+    const { data } = await api.get('/admin/reports/most-rented', {
+        params: { basis: mostRentedBasis.value },
+    });
+    mostRented.value = data;
+}
+
+function openSummaryModal() {
+    summaryDialog.value = true;
+    fetchSummaryReport();
+}
+
+async function fetchSummaryReport() {
+    loadingSummary.value = true;
+    summaryError.value = '';
+    try {
+        const params = {
+            period: summaryFilters.period,
+            basis: summaryFilters.basis,
+        };
+        if (summaryFilters.period === 'custom') {
+            if (summaryFilters.date_from) params.date_from = summaryFilters.date_from;
+            if (summaryFilters.date_to) params.date_to = summaryFilters.date_to;
+        }
+        const { data } = await api.get('/admin/reports/summary', { params });
+        summaryData.value = data;
+    } catch (error) {
+        summaryError.value = error.response?.data?.message || 'Failed to generate summary report.';
+    } finally {
+        loadingSummary.value = false;
+    }
+}
+
+async function downloadExcelReport() {
+    if (!summaryData.value) return;
+    exportingExcel.value = true;
+    try {
+        const filename = await exportSummaryReportToExcel(summaryData.value, {
+            title: summaryOptions.title,
+            notes: summaryOptions.notes,
+        });
+        snackbar.color = 'success';
+        snackbar.text = `Excel report downloaded: ${filename}`;
+        snackbar.show = true;
+    } catch (error) {
+        snackbar.color = 'error';
+        snackbar.text = 'Failed to export Excel report.';
+        snackbar.show = true;
+    } finally {
+        exportingExcel.value = false;
+    }
+}
+
 async function fetchAllReports() {
     loading.value = true;
     try {
-        const [, mostRentedRes, overdueRes] = await Promise.all([
+        const [, , overdueRes] = await Promise.all([
             fetchIncome(),
-            api.get('/admin/reports/most-rented'),
+            fetchMostRented(),
             api.get('/admin/reports/overdue'),
         ]);
-        mostRented.value = mostRentedRes.data;
         overdueRentals.value = overdueRes.data;
     } finally {
         loading.value = false;
