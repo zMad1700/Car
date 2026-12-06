@@ -86,6 +86,7 @@ Route::middleware(['auth:sanctum', 'staff_portal'])->prefix('admin')->group(func
         Route::get('/reports/income', [ReportController::class, 'income']);
         Route::get('/reports/most-rented', [ReportController::class, 'mostRentedVehicles']);
         Route::get('/reports/overdue', [ReportController::class, 'overdueRentals']);
+        Route::get('/reports/summary', [ReportController::class, 'summary']);
 
         // Security audit logs
         Route::get('/security-logs', [SecurityLogController::class, 'index']);
