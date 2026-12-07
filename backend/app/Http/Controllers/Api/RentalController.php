@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\RentalReturned;
 use App\Models\Booking;
+use App\Models\EmailLog;
 use App\Models\Maintenance;
 use App\Models\Rental;
 use App\Support\SecurityLogger;
@@ -11,6 +13,8 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -101,6 +105,12 @@ class RentalController extends Controller
             ], 422);
         }
 
+        if ($rental->status === 'pending_return' && ! $request->user()?->isAdmin()) {
+            return response()->json([
+                'message' => 'This return is already pending administrator approval.',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'date_in' => ['required', 'date', 'after_or_equal:' . $rental->date_out->toDateTimeString()],
             'odometer_in' => ['required', 'integer', 'min:' . $rental->odometer_out],
@@ -108,7 +118,7 @@ class RentalController extends Controller
             'return_inspection_photo' => ['nullable', 'image', 'max:5120'],
         ]);
 
-        $rental->load(['booking.vehicle']);
+        $rental->load(['booking.vehicle', 'booking.customer']);
         $dateIn = Carbon::parse($validated['date_in']);
         $scheduledReturn = $rental->booking->return_date;
 
@@ -126,58 +136,100 @@ class RentalController extends Controller
             $returnPhotoPath = $request->file('return_inspection_photo')->store('inspections', 'public');
         }
 
-        DB::transaction(function () use ($rental, $dateIn, $validated, $penaltyAmount, $returnPhotoPath) {
-            $rental->update([
-                'date_in' => $dateIn,
-                'odometer_in' => $validated['odometer_in'],
-                'penalty_amount' => $penaltyAmount,
-                'remarks' => $validated['remarks'] ?? $rental->remarks,
-                'return_inspection_photo' => $returnPhotoPath,
-                'status' => 'returned',
-            ]);
+        $isAdmin = (bool) $request->user()?->isAdmin();
 
-            $rental->booking->update(['status' => 'completed']);
+        $rental->update([
+            'date_in' => $dateIn,
+            'odometer_in' => $validated['odometer_in'],
+            'penalty_amount' => $penaltyAmount,
+            'remarks' => $validated['remarks'] ?? $rental->remarks,
+            'return_inspection_photo' => $returnPhotoPath,
+            'status' => $isAdmin ? 'returned' : 'pending_return',
+        ]);
 
-            $vehicle = $rental->booking->vehicle;
-            $vehicle->update(['status' => 'maintenance']);
+        if ($isAdmin) {
+            $this->finalizeReturnedRental($rental, $validated['remarks'] ?? null);
+            $this->sendReturnThankYouEmail($rental);
 
-            $description = "Post-rental inspection ({$rental->booking->reference_code})";
-            if (! empty($validated['remarks'])) {
-                $description .= " — {$validated['remarks']}";
-            }
-
-            if (! $vehicle->maintenances()->where('status', 'ongoing')->exists()) {
-                Maintenance::create([
-                    'vehicle_id' => $vehicle->id,
-                    'description' => $description,
-                    'cost' => 0,
-                    'date_started' => now()->toDateString(),
-                    'date_finished' => null,
-                    'status' => 'ongoing',
-                ]);
-            }
-        });
+            SecurityLogger::log(
+                $request,
+                'rental_returned',
+                "Admin confirmed return for booking {$rental->booking->reference_code}" . ($penaltyAmount > 0 ? ' (Penalty: PHP ' . number_format($penaltyAmount, 2) . ')' : '') . '.',
+                $penaltyAmount > 0 ? 'warning' : 'info',
+                $request->user(),
+                null,
+                ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $penaltyAmount]
+            );
+        } else {
+            SecurityLogger::log(
+                $request,
+                'rental_return_submitted',
+                "Employee submitted return for booking {$rental->booking->reference_code} (pending admin approval).",
+                'info',
+                $request->user(),
+                null,
+                ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $penaltyAmount]
+            );
+        }
 
         $rental->load(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
 
+        return response()->json($rental);
+    }
+
+    /**
+     * Admin-only approval for a pending return: marks returned/completed, creates maintenance, and emails customer.
+     */
+    public function approveReturn(Request $request, Rental $rental): JsonResponse
+    {
+        if ($rental->status === 'returned') {
+            return response()->json([
+                'message' => 'This rental has already been approved and returned.',
+            ], 422);
+        }
+
+        if ($rental->status !== 'pending_return') {
+            return response()->json([
+                'message' => 'Only rentals awaiting return approval can be approved here.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'remarks' => ['nullable', 'string'],
+        ]);
+
+        $rental->load(['booking.vehicle', 'booking.customer']);
+
+        if (isset($validated['remarks']) && trim($validated['remarks']) !== '') {
+            $rental->remarks = trim($validated['remarks']);
+        }
+
+        $rental->status = 'returned';
+        $rental->save();
+
+        $this->finalizeReturnedRental($rental, $rental->remarks);
+        $this->sendReturnThankYouEmail($rental);
+
         SecurityLogger::log(
             $request,
-            'rental_returned',
-            "Returned vehicle for booking {$rental->booking->reference_code}" . ($penaltyAmount > 0 ? ' (Penalty: PHP ' . number_format($penaltyAmount, 2) . ')' : '') . '.',
-            $penaltyAmount > 0 ? 'warning' : 'info',
+            'rental_return_approved',
+            "Admin approved return for booking {$rental->booking->reference_code} and sent return thank-you email.",
+            (float) $rental->penalty_amount > 0 ? 'warning' : 'info',
             $request->user(),
             null,
-            ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $penaltyAmount]
+            ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $rental->penalty_amount]
         );
+
+        $rental->load(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
 
         return response()->json($rental);
     }
 
     public function updateStatus(Request $request, Rental $rental): JsonResponse
     {
-        if ($rental->status === 'returned') {
+        if (in_array($rental->status, ['returned', 'pending_return'], true)) {
             return response()->json([
-                'message' => 'Cannot change status of an already returned rental.',
+                'message' => 'Cannot change status once a return has been submitted or completed.',
             ], 422);
         }
 
@@ -241,5 +293,63 @@ class RentalController extends Controller
         );
 
         return response()->json($rental);
+    }
+
+    private function finalizeReturnedRental(Rental $rental, ?string $remarks): void
+    {
+        DB::transaction(function () use ($rental, $remarks) {
+            $rental->booking->update(['status' => 'completed']);
+
+            $vehicle = $rental->booking->vehicle;
+            $vehicle->update(['status' => 'maintenance']);
+
+            $description = "Post-rental inspection ({$rental->booking->reference_code})";
+            if (! empty($remarks)) {
+                $description .= " — {$remarks}";
+            }
+
+            if (! $vehicle->maintenances()->where('status', 'ongoing')->exists()) {
+                Maintenance::create([
+                    'vehicle_id' => $vehicle->id,
+                    'description' => $description,
+                    'cost' => 0,
+                    'date_started' => now()->toDateString(),
+                    'date_finished' => null,
+                    'status' => 'ongoing',
+                ]);
+            }
+        });
+    }
+
+    private function sendReturnThankYouEmail(Rental $rental): void
+    {
+        $booking = $rental->booking;
+        $recipient = $booking?->customer?->email;
+        if (! $recipient) {
+            return;
+        }
+
+        $subject = "Car Rental Vehicle Returned - Thank You! ({$booking->reference_code})";
+        $status = 'sent';
+
+        try {
+            Mail::to($recipient)->send(new RentalReturned($rental));
+        } catch (\Throwable $e) {
+            $status = 'failed';
+            Log::error('Rental return email failed', [
+                'rental_id' => $rental->id,
+                'booking_id' => $booking->id,
+                'recipient' => $recipient,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        EmailLog::create([
+            'booking_id' => $booking->id,
+            'sent_to' => $recipient,
+            'subject' => $subject,
+            'status' => $status,
+            'sent_at' => now(),
+        ]);
     }
 }

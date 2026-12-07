@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mail\BookingConfirmation;
+use App\Mail\RentalReturned;
 use App\Models\Booking;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -175,10 +176,56 @@ class BackendApiTest extends TestCase
             'status' => 'sent',
         ]);
 
+        // Vehicle remains available for non-conflicting future dates even after booking is confirmed
         $this->assertDatabaseHas('vehicles', [
             'id' => $vehicle->id,
-            'status' => 'booked',
+            'status' => 'available',
         ]);
+
+        // Public availability endpoint exposes reserved slot dates without leaking customer PII
+        $this->getJson("/api/vehicles/{$vehicle->id}/availability")
+            ->assertStatus(200)
+            ->assertJsonPath('maintenance_blocked', false)
+            ->assertJsonCount(1, 'reserved_slots');
+
+        // Booking 1 ends on Day +3; Day +4 (next day) must be blocked by the 1-day post-return buffer
+        $bufferBlockedPickup = $return->copy()->addDay()->setTime(9, 0);
+        $bufferBlockedReturn = $bufferBlockedPickup->copy()->addDay();
+        $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Buffer Blocked',
+            'address' => 'Cebu',
+            'contact_number' => '09175550000',
+            'email' => 'buffer@gmail.com',
+            'pickup_date' => $bufferBlockedPickup->toDateTimeString(),
+            'return_date' => $bufferBlockedReturn->toDateTimeString(),
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(422);
+
+        // Day +5 onwards (2 days after return, i.e., 9th return -> 11th onwards) is allowed
+        $futurePickup = $return->copy()->addDays(2)->setTime(9, 0);
+        $futureReturn = $futurePickup->copy()->addDay();
+        $futureBookingRes = $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Future Customer',
+            'address' => 'Manila',
+            'contact_number' => '09175551234',
+            'email' => 'future@gmail.com',
+            'pickup_date' => $futurePickup->toDateTimeString(),
+            'return_date' => $futureReturn->toDateTimeString(),
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        // Clean up future booking with refund so later income/summary assertions remain isolated
+        $this->postJson('/api/admin/bookings/' . $futureBookingRes->json('id') . '/cancel', [
+            'cancellation_reason' => 'Test cleanup',
+            'issue_refund' => true,
+            'refund_method' => 'gcash',
+        ])->assertStatus(200);
 
         $releaseRes = $this->postJson('/api/admin/rentals/release', [
             'booking_id' => $booking->id,
@@ -503,12 +550,39 @@ class BackendApiTest extends TestCase
             'return_inspection_photo' => UploadedFile::fake()->createWithContent('return.png', $pngBytes),
         ], ['Accept' => 'application/json'])->assertStatus(200);
 
-        // Record vehicle return
+        // Employee submits vehicle return -> enters pending_return awaiting Admin approval (no thank-you email yet)
         $this->withToken($empToken)->post("/api/admin/rentals/{$rentalId}/return", [
             'date_in' => now()->addDays(3)->setTime(10, 0)->toDateTimeString(),
             'odometer_in' => 12300,
             'remarks' => 'Minor scratch on bumper',
-        ], ['Accept' => 'application/json'])->assertStatus(200)->assertJsonPath('status', 'returned');
+        ], ['Accept' => 'application/json'])->assertStatus(200)->assertJsonPath('status', 'pending_return');
+
+        Mail::assertNotSent(RentalReturned::class);
+
+        // Employee CANNOT approve return (Admin only)
+        $this->withToken($empToken)->postJson("/api/admin/rentals/{$rentalId}/approve-return")->assertStatus(403);
+
+        // Admin approves return -> becomes returned, booking completed, vehicle enters maintenance, and thank-you email is sent
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/admin/rentals/{$rentalId}/approve-return")
+            ->assertStatus(200)
+            ->assertJsonPath('status', 'returned');
+
+        $this->assertDatabaseHas('bookings', [
+            'id' => $bookingId,
+            'status' => 'completed',
+        ]);
+        $this->assertDatabaseHas('vehicles', [
+            'id' => $vehicle->id,
+            'status' => 'maintenance',
+        ]);
+        Mail::assertSent(RentalReturned::class, function (RentalReturned $mail) use ($rentalId) {
+            return $mail->rental->id === $rentalId
+                && str_contains($mail->render(), 'Thank You for Renting');
+        });
+
+        $this->app['auth']->forgetGuards();
 
         // Record payment transaction
         $this->withToken($empToken)->postJson('/api/admin/payments', [
