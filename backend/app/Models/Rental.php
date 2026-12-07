@@ -66,7 +66,7 @@ class Rental extends Model
             return $path;
         }
 
-        return '/storage/' . ltrim($path, '/');
+        return url('/storage/' . ltrim($path, '/'));
     }
 
     public function booking(): BelongsTo

@@ -1,5 +1,5 @@
 <template>
-    <div>
+    <div ref="dashboardRoot">
         <!-- Header -->
         <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-7">
             <div>
@@ -49,6 +49,7 @@
                 sm="6"
                 md="4"
                 lg
+                data-kpi-card
             >
                 <v-card class="luxury-card luxury-card-hover pa-5 h-100">
                     <div class="d-flex align-start justify-space-between mb-3">
@@ -67,6 +68,15 @@
 
                     <div class="font-display text-h4 font-weight-bold" style="color: #101D32;">
                         <v-skeleton-loader v-if="loading" type="text" width="90" />
+                        <span
+                            v-else-if="card.rawNumber !== undefined"
+                            :data-count-to="card.rawNumber"
+                            :data-count-prefix="card.prefix || ''"
+                            :data-count-decimals="card.decimals || 0"
+                            :data-count-format="card.format || 'number'"
+                        >
+                            {{ reduceMotion ? card.value : (card.initialDisplay ?? card.value) }}
+                        </span>
                         <span v-else>{{ card.value }}</span>
                     </div>
 
@@ -329,10 +339,19 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import api from '@/plugins/axios';
 import { useAuthStore } from '@/stores/auth';
 import BookingStatusChip from '@/components/BookingStatusChip.vue';
+import {
+    gsap,
+    prefersReducedMotion,
+    initOdometerCounters,
+} from '@/animations/scrollEffects';
+
+const dashboardRoot = ref(null);
+const reduceMotion = prefersReducedMotion();
+let dashboardCtx;
 
 const authStore = useAuthStore();
 const loading = ref(true);
@@ -367,6 +386,7 @@ const statCards = computed(() => {
         {
             label: 'Total Cars',
             value: stats.value.total_vehicles,
+            rawNumber: Number(stats.value.total_vehicles || 0),
             subtitle: 'Entire registered fleet',
             icon: 'mdi-car-multiple',
             iconBg: 'rgba(16, 29, 50, 0.08)',
@@ -375,6 +395,7 @@ const statCards = computed(() => {
         {
             label: 'Available Cars',
             value: stats.value.available_vehicles,
+            rawNumber: Number(stats.value.available_vehicles || 0),
             subtitle: 'Ready for booking',
             icon: 'mdi-check-decagram-outline',
             iconBg: 'rgba(46, 125, 91, 0.1)',
@@ -383,6 +404,7 @@ const statCards = computed(() => {
         {
             label: 'Rented Cars',
             value: stats.value.rented_vehicles,
+            rawNumber: Number(stats.value.rented_vehicles || 0),
             subtitle: `${stats.value.active_rentals} active rental(s)`,
             icon: 'mdi-key-chain-variant',
             iconBg: 'rgba(198, 161, 91, 0.16)',
@@ -392,6 +414,7 @@ const statCards = computed(() => {
         {
             label: 'Total Customers',
             value: stats.value.total_customers,
+            rawNumber: Number(stats.value.total_customers || 0),
             subtitle: 'Unique booking clients',
             icon: 'mdi-account-group-outline',
             iconBg: 'rgba(29, 78, 137, 0.1)',
@@ -403,6 +426,11 @@ const statCards = computed(() => {
         cards.push({
             label: 'Revenue',
             value: `PHP ${formatMoney(stats.value.total_revenue)}`,
+            initialDisplay: 'PHP 0.00',
+            rawNumber: Number(stats.value.total_revenue || 0),
+            prefix: 'PHP ',
+            decimals: 2,
+            format: 'locale',
             subtitle: `This month: PHP ${formatMoney(stats.value.income_this_month)}`,
             icon: 'mdi-cash-multiple',
             iconBg: '#101D32',
@@ -412,6 +440,8 @@ const statCards = computed(() => {
         cards.push({
             label: "Today's Pickups",
             value: stats.value.todays_pickups,
+            initialDisplay: '0',
+            rawNumber: Number(stats.value.todays_pickups || 0),
             subtitle: `${stats.value.pending_bookings} pending reservation(s)`,
             icon: 'mdi-calendar-clock-outline',
             iconBg: '#101D32',
@@ -419,7 +449,10 @@ const statCards = computed(() => {
         });
     }
 
-    return cards;
+    return cards.map((card) => ({
+        ...card,
+        initialDisplay: card.initialDisplay ?? '0',
+    }));
 });
 
 const availabilityPercent = computed(() => {
@@ -491,6 +524,50 @@ function rentalStatusColor(status) {
     return 'grey';
 }
 
+let hasAnimatedDashboard = false;
+
+function animateDashboard() {
+    if (prefersReducedMotion() || !dashboardRoot.value) return;
+    dashboardCtx?.revert();
+
+    dashboardCtx = gsap.context(() => {
+        initOdometerCounters(dashboardRoot.value, { useScrollTrigger: false });
+
+        const bars = dashboardRoot.value.querySelectorAll('.revenue-bar-group rect');
+        if (bars.length) {
+            gsap.fromTo(
+                bars,
+                { scaleY: 0, transformOrigin: 'center bottom' },
+                {
+                    scaleY: 1,
+                    duration: 0.65,
+                    stagger: 0.05,
+                    ease: 'power3.out',
+                    clearProps: 'transform',
+                }
+            );
+        }
+
+        if (!hasAnimatedDashboard) {
+            hasAnimatedDashboard = true;
+            const kpiCards = dashboardRoot.value.querySelectorAll('[data-kpi-card]');
+            if (kpiCards.length) {
+                gsap.fromTo(
+                    kpiCards,
+                    { y: 12 },
+                    {
+                        y: 0,
+                        duration: 0.45,
+                        stagger: 0.05,
+                        ease: 'power2.out',
+                        clearProps: 'transform',
+                    }
+                );
+            }
+        }
+    }, dashboardRoot.value);
+}
+
 async function fetchDashboard() {
     loading.value = true;
     error.value = '';
@@ -501,10 +578,13 @@ async function fetchDashboard() {
         error.value = err.response?.data?.message || 'Failed to load dashboard data.';
     } finally {
         loading.value = false;
+        await nextTick();
+        animateDashboard();
     }
 }
 
 onMounted(fetchDashboard);
+onBeforeUnmount(() => dashboardCtx?.revert());
 </script>
 
 <style scoped>

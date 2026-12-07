@@ -90,7 +90,7 @@ class Vehicle extends Model
             return '/' . $path;
         }
 
-        return '/storage/' . ltrim($path, '/');
+        return url('/storage/' . ltrim($path, '/'));
     }
 
     public function category(): BelongsTo

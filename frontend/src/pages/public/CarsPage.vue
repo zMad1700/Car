@@ -1,12 +1,14 @@
 <template>
-    <v-container class="py-10">
+    <v-container ref="carsPageRoot" class="py-10">
         <div class="mb-8">
             <div class="text-caption font-weight-bold text-uppercase mb-1" style="color: #C6A15B; letter-spacing: 0.14em;">
                 Our Curated Fleet
             </div>
-            <h1 class="font-display text-h3 font-weight-bold mb-2" style="color: #101D32;">
-                Available Vehicles
-            </h1>
+            <div style="overflow: hidden;">
+                <h1 data-kinetic-reveal data-velocity-skew class="font-display text-h3 font-weight-bold mb-2" style="color: #101D32;">
+                    Available Vehicles
+                </h1>
+            </div>
             <div class="gold-divider mb-3" />
             <p class="text-body-1" style="color: #777777;">
                 Inspect exterior and interior views of each model and reserve immediately with no account required.
@@ -71,13 +73,14 @@
             No vehicles found matching your filter.
         </v-alert>
 
-        <v-row v-else>
+        <v-row v-else ref="fleetGridRef">
             <v-col
                 v-for="vehicle in filteredVehicles"
                 :key="vehicle.id"
                 cols="12"
                 sm="6"
                 md="4"
+                data-fleet-card
             >
                 <VehicleCard :vehicle="vehicle">
                     <template #actions>
@@ -262,10 +265,22 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import api from '@/plugins/axios';
 import VehicleCard from '@/components/VehicleCard.vue';
 import VehicleAvailabilityCalendar from '@/components/VehicleAvailabilityCalendar.vue';
+import {
+    gsap,
+    ScrollTrigger,
+    prefersReducedMotion,
+    initKineticHeadings,
+    initBatchCardCascade,
+} from '@/animations/scrollEffects';
+
+const carsPageRoot = ref(null);
+const fleetGridRef = ref(null);
+let pageCtx;
+let hasAnimatedInitialGrid = false;
 
 const vehicles = ref([]);
 const selectedVehicleId = ref(null);
@@ -328,6 +343,36 @@ function unavailableLabel(status) {
     return 'Unavailable';
 }
 
+async function animateFleetGrid() {
+    if (prefersReducedMotion()) return;
+    await nextTick();
+    const gridEl = fleetGridRef.value?.$el ?? fleetGridRef.value;
+    if (!gridEl) return;
+
+    const cards = Array.from(gridEl.querySelectorAll('[data-fleet-card]'));
+    if (!cards.length) return;
+
+    if (!hasAnimatedInitialGrid) {
+        hasAnimatedInitialGrid = true;
+        initBatchCardCascade(cards, { start: 'top 90%' });
+    } else {
+        gsap.fromTo(
+            cards,
+            { opacity: 0, y: 20, scale: 0.98 },
+            {
+                opacity: 1,
+                y: 0,
+                scale: 1,
+                duration: 0.42,
+                ease: 'power2.out',
+                stagger: 0.05,
+                clearProps: 'transform,opacity',
+            }
+        );
+    }
+    ScrollTrigger.refresh();
+}
+
 async function fetchCatalog() {
     loading.value = true;
     error.value = '';
@@ -338,8 +383,30 @@ async function fetchCatalog() {
         error.value = err.response?.data?.message || 'Unable to load vehicles.';
     } finally {
         loading.value = false;
+        await animateFleetGrid();
     }
 }
 
-onMounted(fetchCatalog);
+watch(
+    () => [search.value, selectedVehicleId.value],
+    () => {
+        if (!loading.value) {
+            animateFleetGrid();
+        }
+    }
+);
+
+onMounted(() => {
+    const rootEl = carsPageRoot.value?.$el ?? carsPageRoot.value;
+    if (!prefersReducedMotion() && rootEl) {
+        pageCtx = gsap.context(() => {
+            initKineticHeadings(rootEl);
+        }, rootEl);
+    }
+    fetchCatalog();
+});
+
+onBeforeUnmount(() => {
+    pageCtx?.revert();
+});
 </script>

@@ -1,5 +1,5 @@
 <template>
-    <v-container class="py-10">
+    <v-container ref="bookingPageRoot" class="py-10">
         <div class="mb-7">
             <v-btn to="/cars" variant="text" color="primary" prepend-icon="mdi-arrow-left" class="px-0 mb-2">
                 Back to Fleet
@@ -7,9 +7,11 @@
             <div class="text-caption font-weight-bold text-uppercase mb-1" style="color: #C6A15B; letter-spacing: 0.14em;">
                 Reservation Request
             </div>
-            <h1 class="font-display text-h3 font-weight-bold" style="color: #101D32;">
-                Book a Vehicle
-            </h1>
+            <div style="overflow: hidden;">
+                <h1 data-kinetic-reveal data-velocity-skew class="font-display text-h3 font-weight-bold" style="color: #101D32;">
+                    Book a Vehicle
+                </h1>
+            </div>
             <div class="gold-divider mt-2 mb-3" />
             <p class="text-body-1" style="color: #777777;">
                 Complete your reservation details and minimum PHP 500 downpayment below. No customer account required.
@@ -18,9 +20,9 @@
 
         <v-progress-linear v-if="loadingVehicles" indeterminate color="secondary" class="mb-6" />
 
-        <v-row>
+        <v-row align="start">
             <!-- Booking Form -->
-            <v-col cols="12" md="7">
+            <v-col ref="formColRef" cols="12" md="7">
                 <v-card class="luxury-card pa-6 pa-sm-7">
                     <v-alert
                         v-if="errorMessage"
@@ -47,120 +49,143 @@
                             />
                         </div>
 
-                        <v-select
-                            v-model="form.vehicle_id"
-                            :items="availableVehicles"
-                            :item-title="(v) => `${v.brand} ${v.model} (${v.year}) — PHP ${formatMoney(v.daily_rate)}/day`"
-                            item-value="id"
-                            label="Select Vehicle *"
-                            prepend-inner-icon="mdi-car"
-                            density="comfortable"
-                            :rules="[(v) => !!v || 'Please select an available vehicle.']"
-                            class="mb-3"
-                        />
-
-                        <v-row dense>
-                            <v-col cols="12" sm="6">
-                                <v-text-field
-                                    v-model="form.name"
-                                    label="Full Name *"
-                                    prepend-inner-icon="mdi-account-outline"
-                                    density="comfortable"
-                                    :rules="[(v) => !!v?.trim() || 'Full name is required.']"
-                                />
-                            </v-col>
-                            <v-col cols="12" sm="6">
-                                <v-text-field
-                                    v-model="form.contact_number"
-                                    label="Contact Number *"
-                                    prepend-inner-icon="mdi-phone-outline"
-                                    density="comfortable"
-                                    :rules="contactRules"
-                                />
-                            </v-col>
-                        </v-row>
-
-                        <v-text-field
-                            v-model="form.email"
-                            label="Gmail / Email Address *"
-                            type="email"
-                            prepend-inner-icon="mdi-email-outline"
-                            density="comfortable"
-                            :rules="emailRules"
-                            hint="Your booking receipt and reference code will be sent here once confirmed."
-                            persistent-hint
-                            class="mb-3 mt-1"
-                        />
-
-                        <v-textarea
-                            v-model="form.address"
-                            label="Complete Address *"
-                            prepend-inner-icon="mdi-map-marker-outline"
-                            density="comfortable"
-                            rows="2"
-                            auto-grow
-                            :rules="[(v) => !!v?.trim() || 'Address is required.']"
-                            class="mb-3"
-                        />
-
-                        <v-row dense>
-                            <v-col cols="12" sm="6">
-                                <ScheduleDateTimePicker
-                                    v-model="form.pickup_date"
-                                    label="Pickup Date & Time *"
-                                    :reserved-slots="reservedSlots"
-                                    :maintenance-blocked="maintenanceBlocked"
-                                    :rules="pickupRules"
-                                />
-                            </v-col>
-                            <v-col cols="12" sm="6">
-                                <ScheduleDateTimePicker
-                                    v-model="form.return_date"
-                                    label="Return Date & Time *"
-                                    :reserved-slots="reservedSlots"
-                                    :maintenance-blocked="maintenanceBlocked"
-                                    :min-date-time="form.pickup_date"
-                                    :rules="returnRules"
-                                />
-                            </v-col>
-                        </v-row>
-
-                        <v-alert
-                            v-if="scheduleConflict"
-                            type="error"
-                            variant="tonal"
-                            border="start"
-                            density="compact"
-                            icon="mdi-calendar-alert"
-                            class="mt-1 mb-3"
-                        >
-                            <div class="d-flex flex-wrap align-center justify-space-between ga-2">
-                                <span><strong>Schedule Conflict:</strong> {{ scheduleConflict }}</span>
-                                <v-btn
-                                    size="x-small"
-                                    color="error"
-                                    variant="outlined"
-                                    @click="jumpToNextOpenSlot"
-                                >
-                                    Find Next Available
-                                </v-btn>
+                        <div data-booking-step="0" class="booking-step-block pa-4 rounded-lg mb-4" :class="{ 'booking-step-block--active': activeBookingStep === 0 }">
+                            <div class="d-flex align-center justify-space-between mb-3">
+                                <span class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                    Step 1 &bull; Vehicle &amp; Driver Info
+                                </span>
                             </div>
-                        </v-alert>
-                        <v-alert
-                            v-else-if="maintenanceBlocked"
-                            type="error"
-                            variant="tonal"
-                            density="compact"
-                            class="mt-1 mb-3"
-                        >
-                            This vehicle is currently under maintenance and cannot be booked.
-                        </v-alert>
+
+                            <v-select
+                                v-model="form.vehicle_id"
+                                :items="availableVehicles"
+                                :item-title="(v) => `${v.brand} ${v.model} (${v.year}) — PHP ${formatMoney(v.daily_rate)}/day`"
+                                item-value="id"
+                                label="Select Vehicle *"
+                                prepend-inner-icon="mdi-car"
+                                density="comfortable"
+                                :rules="[(v) => !!v || 'Please select an available vehicle.']"
+                                class="mb-3"
+                            />
+
+                            <v-row dense>
+                                <v-col cols="12" sm="6">
+                                    <v-text-field
+                                        v-model="form.name"
+                                        label="Full Name *"
+                                        prepend-inner-icon="mdi-account-outline"
+                                        density="comfortable"
+                                        :rules="[(v) => !!v?.trim() || 'Full name is required.']"
+                                    />
+                                </v-col>
+                                <v-col cols="12" sm="6">
+                                    <v-text-field
+                                        v-model="form.contact_number"
+                                        label="Contact Number *"
+                                        prepend-inner-icon="mdi-phone-outline"
+                                        density="comfortable"
+                                        :rules="contactRules"
+                                    />
+                                </v-col>
+                            </v-row>
+
+                            <v-text-field
+                                v-model="form.email"
+                                label="Gmail / Email Address *"
+                                type="email"
+                                prepend-inner-icon="mdi-email-outline"
+                                density="comfortable"
+                                :rules="emailRules"
+                                hint="Your booking receipt and reference code will be sent here once confirmed."
+                                persistent-hint
+                                class="mb-3 mt-1"
+                            />
+
+                            <v-textarea
+                                v-model="form.address"
+                                label="Complete Address *"
+                                prepend-inner-icon="mdi-map-marker-outline"
+                                density="comfortable"
+                                rows="2"
+                                auto-grow
+                                :rules="[(v) => !!v?.trim() || 'Address is required.']"
+                                class="mb-0"
+                            />
+                        </div>
+
+                        <div data-booking-step="1" class="booking-step-block pa-4 rounded-lg mb-4" :class="{ 'booking-step-block--active': activeBookingStep === 1 }">
+                            <div class="d-flex align-center justify-space-between mb-3">
+                                <span class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                    Step 2 &bull; Pickup &amp; Return Schedule
+                                </span>
+                            </div>
+
+                            <v-row dense>
+                                <v-col cols="12" sm="6">
+                                    <ScheduleDateTimePicker
+                                        v-model="form.pickup_date"
+                                        label="Pickup Date & Time *"
+                                        :reserved-slots="reservedSlots"
+                                        :maintenance-blocked="maintenanceBlocked"
+                                        :rules="pickupRules"
+                                    />
+                                </v-col>
+                                <v-col cols="12" sm="6">
+                                    <ScheduleDateTimePicker
+                                        v-model="form.return_date"
+                                        label="Return Date & Time *"
+                                        :reserved-slots="reservedSlots"
+                                        :maintenance-blocked="maintenanceBlocked"
+                                        :min-date-time="form.pickup_date"
+                                        :rules="returnRules"
+                                    />
+                                </v-col>
+                            </v-row>
+
+                            <v-alert
+                                v-if="scheduleConflict"
+                                type="error"
+                                variant="tonal"
+                                border="start"
+                                density="compact"
+                                icon="mdi-calendar-alert"
+                                class="mt-2 mb-0"
+                            >
+                                <div class="d-flex flex-wrap align-center justify-space-between ga-2">
+                                    <span><strong>Schedule Conflict:</strong> {{ scheduleConflict }}</span>
+                                    <v-btn
+                                        size="x-small"
+                                        color="error"
+                                        variant="outlined"
+                                        @click="jumpToNextOpenSlot"
+                                    >
+                                        Find Next Available
+                                    </v-btn>
+                                </div>
+                            </v-alert>
+                            <v-alert
+                                v-else-if="maintenanceBlocked"
+                                type="error"
+                                variant="tonal"
+                                density="compact"
+                                class="mt-2 mb-0"
+                            >
+                                This vehicle is currently under maintenance and cannot be booked.
+                            </v-alert>
+                        </div>
+
+                        <div data-booking-step="2" class="booking-step-block pa-4 rounded-lg mb-4" :class="{ 'booking-step-block--active': activeBookingStep === 2 }">
+                            <div class="d-flex align-center justify-space-between mb-3">
+                                <span class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                    Step 3 &bull; Downpayment &amp; Terms
+                                </span>
+                            </div>
 
                         <!-- Downpayment Section (Minimum PHP 500) -->
                         <v-card
                             variant="outlined"
                             rounded="lg"
-                            class="pa-4 mt-2 mb-4"
+                            class="pa-4 mb-4"
                             style="border-color: #C6A15B; background-color: #FAF9F6;"
                         >
                             <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
@@ -240,7 +265,7 @@
                             v-model="form.terms_accepted"
                             color="primary"
                             :rules="[(v) => !!v || 'You must agree to the rental terms before booking.']"
-                            class="mb-4"
+                            class="mb-0"
                         >
                             <template #label>
                                 <span class="text-body-2" style="color: #252525;">
@@ -248,6 +273,7 @@
                                 </span>
                             </template>
                         </v-checkbox>
+                        </div>
 
                         <v-btn
                             type="submit"
@@ -266,11 +292,12 @@
                 </v-card>
             </v-col>
 
-            <!-- Summary Column -->
+            <!-- Summary Column (Effect #14: Pinned Summary on Desktop) -->
             <v-col cols="12" md="5">
-                <VehicleCard v-if="selectedVehicle" :vehicle="selectedVehicle" class="mb-4" />
+                <div ref="summaryPinRef" class="booking-summary-pin">
+                    <VehicleCard v-if="selectedVehicle" :vehicle="selectedVehicle" class="mb-4" />
 
-                <v-card class="luxury-card pa-6" style="border-top: 3px solid #C6A15B !important;">
+                    <v-card ref="summaryCardRef" class="luxury-card pa-6" style="border-top: 3px solid #C6A15B !important;">
                     <div class="text-caption font-weight-bold text-uppercase mb-3" style="color: #C6A15B; letter-spacing: 0.12em;">
                         Estimated Booking Summary
                     </div>
@@ -312,6 +339,7 @@
                         </span>
                     </div>
                 </v-card>
+                </div>
             </v-col>
         </v-row>
 
@@ -388,7 +416,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/plugins/axios';
 import VehicleCard from '@/components/VehicleCard.vue';
@@ -398,9 +426,22 @@ import {
     formatScheduleDateTime,
     toLocalDateTimeInput,
 } from '@/utils/scheduleAvailability';
+import {
+    gsap,
+    ScrollTrigger,
+    prefersReducedMotion,
+    initKineticHeadings,
+} from '@/animations/scrollEffects';
 
 const route = useRoute();
 const router = useRouter();
+
+const bookingPageRoot = ref(null);
+const formColRef = ref(null);
+const summaryPinRef = ref(null);
+const summaryCardRef = ref(null);
+const activeBookingStep = ref(0);
+let bookingCtx;
 
 const vehicles = ref([]);
 const loadingVehicles = ref(true);
@@ -637,5 +678,101 @@ async function submitBooking() {
     }
 }
 
-onMounted(fetchVehicles);
+function setupBookingScrollEffects() {
+    bookingCtx?.revert();
+    if (prefersReducedMotion()) return;
+
+    const rootEl = bookingPageRoot.value?.$el ?? bookingPageRoot.value;
+    const formColEl = formColRef.value?.$el ?? formColRef.value;
+    if (!rootEl) return;
+
+    bookingCtx = gsap.context(() => {
+        initKineticHeadings(rootEl);
+
+        const stepBlocks = Array.from(rootEl.querySelectorAll('[data-booking-step]'));
+        stepBlocks.forEach((block, idx) => {
+            const rect = block.getBoundingClientRect();
+            const inView = rect.top < window.innerHeight * 0.92;
+
+            gsap.fromTo(
+                block,
+                inView ? { y: 12 } : { autoAlpha: 0, y: 20 },
+                {
+                    autoAlpha: 1,
+                    y: 0,
+                    duration: 0.5,
+                    delay: idx * 0.06,
+                    ease: 'power2.out',
+                    clearProps: 'transform,opacity,visibility',
+                    scrollTrigger: inView ? undefined : { trigger: block, start: 'top 90%', once: true },
+                }
+            );
+
+            ScrollTrigger.create({
+                trigger: block,
+                start: 'top 52%',
+                end: 'bottom 42%',
+                onEnter: () => { activeBookingStep.value = idx; },
+                onEnterBack: () => { activeBookingStep.value = idx; },
+            });
+        });
+
+        const mm = gsap.matchMedia();
+        mm.add('(min-width: 960px)', () => {
+            if (formColEl && summaryPinRef.value) {
+                ScrollTrigger.create({
+                    trigger: formColEl,
+                    start: 'top 92px',
+                    end: () => `+=${Math.max(0, formColEl.offsetHeight - summaryPinRef.value.offsetHeight)}`,
+                    pin: summaryPinRef.value,
+                    pinSpacing: false,
+                    invalidateOnRefresh: true,
+                });
+            }
+        });
+    }, rootEl);
+}
+
+watch(
+    [scheduleConflict, errorMessage, maintenanceBlocked, loadingVehicles, () => form.vehicle_id],
+    async () => {
+        await nextTick();
+        setTimeout(() => ScrollTrigger.refresh(), 80);
+    }
+);
+
+watch(remainingBalance, () => {
+    if (prefersReducedMotion()) return;
+    const cardEl = summaryCardRef.value?.$el ?? summaryCardRef.value;
+    if (cardEl) {
+        gsap.fromTo(
+            cardEl,
+            { scale: 0.985 },
+            { scale: 1, duration: 0.28, ease: 'power2.out', overwrite: 'auto' }
+        );
+    }
+});
+
+onMounted(async () => {
+    await fetchVehicles();
+    await nextTick();
+    setupBookingScrollEffects();
+});
+
+onBeforeUnmount(() => {
+    bookingCtx?.revert();
+});
 </script>
+
+<style scoped>
+.booking-step-block {
+    border: 1px solid #EFECE6;
+    background-color: #FFFFFF;
+    transition: border-color 0.28s ease, box-shadow 0.28s ease;
+}
+
+.booking-step-block--active {
+    border-color: rgba(198, 161, 91, 0.72);
+    box-shadow: 0 10px 26px rgba(16, 29, 50, 0.06);
+}
+</style>

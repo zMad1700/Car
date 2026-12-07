@@ -1,12 +1,14 @@
 <template>
-    <v-container class="py-12">
+    <v-container ref="trackPageRoot" class="py-12">
         <div class="text-center mb-10">
             <div class="text-caption font-weight-bold text-uppercase mb-1" style="color: #C6A15B; letter-spacing: 0.14em;">
                 Reservation Lookup
             </div>
-            <h1 class="font-display text-h3 font-weight-bold mb-2" style="color: #101D32;">
-                Track Your Booking
-            </h1>
+            <div style="overflow: hidden;">
+                <h1 data-kinetic-reveal data-velocity-skew class="font-display text-h3 font-weight-bold mb-2" style="color: #101D32;">
+                    Track Your Booking
+                </h1>
+            </div>
             <div class="gold-divider mx-auto mb-3" />
             <p class="text-body-1" style="color: #777777;">
                 Enter your booking reference code and the email address used when reserving.
@@ -67,7 +69,21 @@
         </v-card>
 
         <!-- Booking Result Card -->
-        <v-card v-if="booking" max-width="820" class="luxury-card mx-auto pa-6 pa-sm-8">
+        <v-card v-if="booking" ref="bookingResultRef" max-width="820" class="luxury-card mx-auto pa-6 pa-sm-8">
+            <!-- SVG Route Progress Milestone Line -->
+            <div class="mb-6 pa-4 rounded-lg" style="background-color: #FAF9F6; border: 1px solid #E6E4DD;">
+                <div class="d-flex justify-space-between text-caption font-weight-bold mb-2" style="color: #101D32;">
+                    <span :style="{ color: trackingProgress >= 1 ? '#101D32' : '#999999' }">1. Submitted</span>
+                    <span :style="{ color: trackingProgress >= 2 ? '#101D32' : '#999999' }">2. Confirmed</span>
+                    <span :style="{ color: trackingProgress >= 3 ? '#101D32' : '#999999' }">3. Active Rental</span>
+                    <span :style="{ color: trackingProgress >= 4 ? '#2E7D5B' : '#999999' }">4. Returned</span>
+                </div>
+                <svg viewBox="0 0 600 18" class="w-100" style="height: 18px; display: block;" aria-hidden="true">
+                    <line x1="12" y1="9" x2="588" y2="9" stroke="#E6E4DD" stroke-width="4" stroke-linecap="round" />
+                    <line ref="trackRouteLine" x1="12" y1="9" x2="588" y2="9" stroke="#C6A15B" stroke-width="4" stroke-linecap="round" />
+                </svg>
+            </div>
+
             <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-5">
                 <div>
                     <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.12em;">
@@ -348,9 +364,20 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import api from '@/plugins/axios';
 import BookingStatusChip from '@/components/BookingStatusChip.vue';
+import {
+    gsap,
+    ScrollTrigger,
+    prefersReducedMotion,
+    initKineticHeadings,
+} from '@/animations/scrollEffects';
+
+const trackPageRoot = ref(null);
+const bookingResultRef = ref(null);
+const trackRouteLine = ref(null);
+let trackCtx;
 
 const formRef = ref(null);
 const searching = ref(false);
@@ -536,4 +563,49 @@ async function submitCancel() {
         cancelSubmitting.value = false;
     }
 }
+
+const trackingProgress = computed(() => {
+    if (!booking.value) return 0;
+    if (booking.value.status === 'cancelled') return 1;
+    if (booking.value.rental?.status === 'returned') return 4;
+    if (booking.value.rental?.status === 'active' || booking.value.rental?.status === 'pending_return') return 3;
+    if (booking.value.status === 'confirmed') return 2;
+    return 1;
+});
+
+watch(booking, async (val) => {
+    if (!val || prefersReducedMotion()) return;
+    await nextTick();
+    const cardEl = bookingResultRef.value?.$el ?? bookingResultRef.value;
+    if (cardEl) {
+        gsap.fromTo(
+            cardEl,
+            { autoAlpha: 0, y: 28, scale: 0.98 },
+            { autoAlpha: 1, y: 0, scale: 1, duration: 0.6, ease: 'power3.out' }
+        );
+    }
+    if (trackRouteLine.value) {
+        const total = 576;
+        const targetOffset = total * (1 - trackingProgress.value / 4);
+        gsap.fromTo(
+            trackRouteLine.value,
+            { strokeDasharray: total, strokeDashoffset: total },
+            { strokeDashoffset: targetOffset, duration: 0.9, ease: 'power2.out', delay: 0.15 }
+        );
+    }
+    setTimeout(() => ScrollTrigger.refresh(), 100);
+});
+
+onMounted(() => {
+    const rootEl = trackPageRoot.value?.$el ?? trackPageRoot.value;
+    if (!prefersReducedMotion() && rootEl) {
+        trackCtx = gsap.context(() => {
+            initKineticHeadings(rootEl);
+        }, rootEl);
+    }
+});
+
+onBeforeUnmount(() => {
+    trackCtx?.revert();
+});
 </script>
