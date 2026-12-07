@@ -105,24 +105,56 @@
 
                         <v-row dense>
                             <v-col cols="12" sm="6">
-                                <v-text-field
+                                <ScheduleDateTimePicker
                                     v-model="form.pickup_date"
                                     label="Pickup Date & Time *"
-                                    type="datetime-local"
-                                    density="comfortable"
+                                    :reserved-slots="reservedSlots"
+                                    :maintenance-blocked="maintenanceBlocked"
                                     :rules="pickupRules"
                                 />
                             </v-col>
                             <v-col cols="12" sm="6">
-                                <v-text-field
+                                <ScheduleDateTimePicker
                                     v-model="form.return_date"
                                     label="Return Date & Time *"
-                                    type="datetime-local"
-                                    density="comfortable"
+                                    :reserved-slots="reservedSlots"
+                                    :maintenance-blocked="maintenanceBlocked"
+                                    :min-date-time="form.pickup_date"
                                     :rules="returnRules"
                                 />
                             </v-col>
                         </v-row>
+
+                        <v-alert
+                            v-if="scheduleConflict"
+                            type="error"
+                            variant="tonal"
+                            border="start"
+                            density="compact"
+                            icon="mdi-calendar-alert"
+                            class="mt-1 mb-3"
+                        >
+                            <div class="d-flex flex-wrap align-center justify-space-between ga-2">
+                                <span><strong>Schedule Conflict:</strong> {{ scheduleConflict }}</span>
+                                <v-btn
+                                    size="x-small"
+                                    color="error"
+                                    variant="outlined"
+                                    @click="jumpToNextOpenSlot"
+                                >
+                                    Find Next Available
+                                </v-btn>
+                            </div>
+                        </v-alert>
+                        <v-alert
+                            v-else-if="maintenanceBlocked"
+                            type="error"
+                            variant="tonal"
+                            density="compact"
+                            class="mt-1 mb-3"
+                        >
+                            This vehicle is currently under maintenance and cannot be booked.
+                        </v-alert>
 
                         <!-- Downpayment Section (Minimum PHP 500) -->
                         <v-card
@@ -224,7 +256,7 @@
                             block
                             variant="flat"
                             :loading="submitting"
-                            :disabled="!availableVehicles.length"
+                            :disabled="!availableVehicles.length || Boolean(scheduleConflict) || maintenanceBlocked"
                             prepend-icon="mdi-shield-check-outline"
                             class="font-weight-bold text-primary"
                         >
@@ -356,10 +388,16 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '@/plugins/axios';
 import VehicleCard from '@/components/VehicleCard.vue';
+import ScheduleDateTimePicker from '@/components/ScheduleDateTimePicker.vue';
+import {
+    findScheduleConflict,
+    formatScheduleDateTime,
+    toLocalDateTimeInput,
+} from '@/utils/scheduleAvailability';
 
 const route = useRoute();
 const router = useRouter();
@@ -372,17 +410,14 @@ const paymentDialog = ref(false);
 const paymentError = ref('');
 const mockPaymentRef = ref('0917-000-0000');
 const formRef = ref(null);
+const reservedSlots = ref([]);
+const maintenanceBlocked = ref(false);
 
 const paymentMethods = [
     { title: 'GCash (Simulated)', value: 'gcash' },
     { title: 'Card (Simulated)', value: 'card' },
     { title: 'Cash (Simulated)', value: 'cash' },
 ];
-
-function toLocalDateTimeInput(date) {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 const tomorrowMorning = new Date();
 tomorrowMorning.setDate(tomorrowMorning.getDate() + 1);
@@ -406,7 +441,64 @@ const form = reactive({
 });
 
 const availableVehicles = computed(() =>
-    vehicles.value.filter((v) => v.status === 'available')
+    vehicles.value.filter((v) => v.status !== 'maintenance')
+);
+
+const scheduleConflict = computed(() => {
+    const hit = findScheduleConflict(form.pickup_date, form.return_date, reservedSlots.value);
+    if (!hit) return '';
+    return `Selected schedule overlaps with an existing ${hit.status} reservation (${formatScheduleDateTime(hit.pickup_date)} – ${formatScheduleDateTime(hit.return_date)}). Please pick another date or time slot.`;
+});
+
+function jumpToNextOpenSlot() {
+    const candidate = new Date();
+    candidate.setDate(candidate.getDate() + 1);
+    candidate.setHours(9, 0, 0, 0);
+
+    for (let i = 0; i < 60; i++) {
+        const startStr = toLocalDateTimeInput(candidate);
+        const endDate = new Date(candidate);
+        endDate.setDate(endDate.getDate() + 1);
+        const endStr = toLocalDateTimeInput(endDate);
+
+        if (!findScheduleConflict(startStr, endStr, reservedSlots.value)) {
+            form.pickup_date = startStr;
+            form.return_date = endStr;
+            return;
+        }
+        candidate.setDate(candidate.getDate() + 1);
+    }
+}
+
+async function fetchAvailability() {
+    if (!form.vehicle_id) {
+        reservedSlots.value = [];
+        maintenanceBlocked.value = false;
+        return;
+    }
+    try {
+        const { data } = await api.get(`/vehicles/${form.vehicle_id}/availability`);
+        maintenanceBlocked.value = Boolean(data.maintenance_blocked);
+        reservedSlots.value = data.reserved_slots || [];
+    } catch (_) {
+        // Backend validation will still enforce schedule conflict checks
+    }
+}
+
+watch(() => form.vehicle_id, fetchAvailability);
+
+watch(
+    () => form.pickup_date,
+    (newPickup) => {
+        if (!newPickup) return;
+        const pDate = new Date(newPickup);
+        const rDate = form.return_date ? new Date(form.return_date) : null;
+        if (!rDate || Number.isNaN(rDate.getTime()) || rDate <= pDate) {
+            const nextDay = new Date(pDate);
+            nextDay.setDate(nextDay.getDate() + 1);
+            form.return_date = toLocalDateTimeInput(nextDay);
+        }
+    }
 );
 
 const selectedVehicle = computed(() =>
@@ -479,6 +571,13 @@ async function fetchVehicles() {
         const requestedId = Number(route.params.vehicleId);
         const match = availableVehicles.value.find((v) => v.id === requestedId);
         form.vehicle_id = match ? match.id : (availableVehicles.value[0]?.id ?? null);
+
+        if (typeof route.query.pickup === 'string' && route.query.pickup) {
+            form.pickup_date = route.query.pickup;
+        }
+        if (typeof route.query.return === 'string' && route.query.return) {
+            form.return_date = route.query.return;
+        }
     } catch (error) {
         errorMessage.value = 'Failed to load vehicles.';
     } finally {
@@ -489,6 +588,11 @@ async function fetchVehicles() {
 async function openPaymentModal() {
     errorMessage.value = '';
     paymentError.value = '';
+    await fetchAvailability();
+    if (maintenanceBlocked.value || scheduleConflict.value) {
+        errorMessage.value = scheduleConflict.value || 'This vehicle is currently under maintenance.';
+        return;
+    }
     const { valid } = await formRef.value.validate();
     if (!valid) return;
 
@@ -527,6 +631,7 @@ async function submitBooking() {
         paymentError.value = msg;
         errorMessage.value = msg;
         paymentDialog.value = false;
+        await fetchAvailability();
     } finally {
         submitting.value = false;
     }

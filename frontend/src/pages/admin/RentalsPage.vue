@@ -52,7 +52,7 @@
                     <v-col cols="12" sm="6" md="3">
                         <v-select
                             v-model="statusFilter"
-                            :items="['active', 'returned', 'overdue']"
+                            :items="statusFilterOptions"
                             label="Filter by Status"
                             density="compact"
                             hide-details
@@ -143,7 +143,7 @@
                 </template>
 
                 <template #item.actions="{ item }">
-                    <div class="d-flex justify-end ga-1">
+                    <div class="d-flex justify-end align-center ga-1">
                         <v-btn
                             icon="mdi-eye-outline"
                             size="small"
@@ -153,7 +153,7 @@
                             @click="openViewDialog(item)"
                         />
                         <v-btn
-                            v-if="item.status !== 'returned'"
+                            v-if="item.status !== 'returned' && item.status !== 'pending_return'"
                             icon="mdi-swap-horizontal"
                             size="small"
                             variant="text"
@@ -162,7 +162,7 @@
                             @click="toggleRentalStatus(item)"
                         />
                         <v-btn
-                            v-if="item.status !== 'returned'"
+                            v-if="item.status !== 'returned' && item.status !== 'pending_return'"
                             size="small"
                             color="secondary"
                             variant="flat"
@@ -171,6 +171,17 @@
                             @click="openReturnDialog(item)"
                         >
                             Return
+                        </v-btn>
+                        <v-btn
+                            v-if="item.status === 'pending_return' && authStore.isAdmin"
+                            size="small"
+                            color="success"
+                            variant="flat"
+                            class="font-weight-bold"
+                            prepend-icon="mdi-check-decagram"
+                            @click="openApproveDialog(item)"
+                        >
+                            Approve Return
                         </v-btn>
                     </div>
                 </template>
@@ -356,7 +367,12 @@
                         </v-alert>
 
                         <v-alert type="info" variant="tonal" density="compact">
-                            After return, the vehicle will automatically enter <strong>Maintenance</strong> for inspection until an admin marks it available.
+                            <template v-if="authStore.isAdmin">
+                                Approving return marks this rental <strong>Returned</strong>, moves the vehicle to <strong>Maintenance</strong> for inspection, and sends a Thank-You notification to the customer's Gmail.
+                            </template>
+                            <template v-else>
+                                Submitting return details places this rental under <strong>Pending Approval</strong> until an Administrator approves it and notifies the customer.
+                            </template>
                         </v-alert>
                     </v-card-text>
 
@@ -367,10 +383,86 @@
                             Cancel
                         </v-btn>
                         <v-btn type="submit" color="secondary" variant="flat" class="font-weight-bold text-primary px-5" :loading="submitting">
-                            Confirm Return
+                            {{ authStore.isAdmin ? 'Approve & Mark Returned' : 'Submit for Admin Approval' }}
                         </v-btn>
                     </v-card-actions>
                 </v-form>
+            </v-card>
+        </v-dialog>
+
+        <!-- Admin Approve Return Dialog -->
+        <v-dialog v-model="approveDialog" max-width="540" persistent>
+            <v-card v-if="approvingRental" class="luxury-card" style="border-top: 4px solid #10B981 !important;">
+                <v-card-title class="pa-5 font-display text-h5 font-weight-bold" style="color: #101D32;">
+                    Approve Vehicle Return
+                </v-card-title>
+                <v-divider style="border-color: #EFECE6;" />
+
+                <v-card-text class="pa-5">
+                    <v-alert v-if="approveError" type="error" variant="tonal" density="compact" class="mb-4">
+                        {{ approveError }}
+                    </v-alert>
+
+                    <v-card variant="outlined" rounded="lg" class="pa-4 mb-4" style="border-color: #E6E4DD;">
+                        <div class="text-caption font-weight-bold text-uppercase mb-1" style="color: #C6A15B;">
+                            {{ approvingRental.booking?.reference_code }}
+                        </div>
+                        <div class="font-weight-bold" style="color: #101D32;">
+                            {{ approvingRental.booking?.vehicle?.brand }} {{ approvingRental.booking?.vehicle?.model }}
+                            ({{ approvingRental.booking?.vehicle?.plate_number }})
+                        </div>
+                        <div class="text-caption mt-1" style="color: #555555;">
+                            Customer: <strong>{{ approvingRental.booking?.customer?.name }}</strong>
+                            ({{ approvingRental.booking?.customer?.email }})
+                        </div>
+                        <div class="text-caption mt-1" style="color: #555555;">
+                            Returned At: <strong>{{ formatDateTime(approvingRental.date_in) }}</strong> &bull;
+                            Odometer: <strong>{{ Number(approvingRental.odometer_out).toLocaleString() }} &rarr; {{ Number(approvingRental.odometer_in).toLocaleString() }} km</strong>
+                        </div>
+                        <div class="text-caption mt-1" :style="Number(approvingRental.penalty_amount) > 0 ? 'color: #B83B3B;' : 'color: #166534;'">
+                            Late Penalty: <strong>PHP {{ formatMoney(approvingRental.penalty_amount) }}</strong>
+                        </div>
+                    </v-card>
+
+                    <v-img
+                        v-if="approvingRental.return_inspection_photo_url"
+                        :src="approvingRental.return_inspection_photo_url"
+                        height="160"
+                        cover
+                        class="rounded-lg border mb-4"
+                    />
+
+                    <v-textarea
+                        v-model="approveRemarks"
+                        label="Final Inspection Remarks (Optional)"
+                        rows="2"
+                        auto-grow
+                        density="comfortable"
+                        class="mb-3"
+                    />
+
+                    <v-alert type="success" variant="tonal" density="compact" icon="mdi-email-check-outline">
+                        Approving marks this rental <strong>Returned</strong>, moves the vehicle to <strong>Maintenance</strong>, and sends a <strong>Thank-You email</strong> to the customer's Gmail.
+                    </v-alert>
+                </v-card-text>
+
+                <v-divider style="border-color: #EFECE6;" />
+                <v-card-actions class="pa-4">
+                    <v-spacer />
+                    <v-btn variant="text" color="primary" :disabled="submitting" @click="approveDialog = false">
+                        Cancel
+                    </v-btn>
+                    <v-btn
+                        color="success"
+                        variant="flat"
+                        class="font-weight-bold px-5"
+                        prepend-icon="mdi-check-decagram"
+                        :loading="submitting"
+                        @click="confirmApproveReturn"
+                    >
+                        Approve &amp; Send Email
+                    </v-btn>
+                </v-card-actions>
             </v-card>
         </v-dialog>
 
@@ -531,15 +623,25 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import api from '@/plugins/axios';
+import { useAuthStore } from '@/stores/auth';
 
+const authStore = useAuthStore();
 const rentals = ref([]);
 const confirmedBookings = ref([]);
 const loading = ref(false);
 const search = ref('');
 const statusFilter = ref(null);
 
+const statusFilterOptions = [
+    { title: 'Active', value: 'active' },
+    { title: 'Pending Approval', value: 'pending_return' },
+    { title: 'Returned', value: 'returned' },
+    { title: 'Overdue', value: 'overdue' },
+];
+
 const releaseDialog = ref(false);
 const returnDialog = ref(false);
+const approveDialog = ref(false);
 const viewDialog = ref(false);
 const releaseFormRef = ref(null);
 const returnFormRef = ref(null);
@@ -547,7 +649,10 @@ const returnFormRef = ref(null);
 const submitting = ref(false);
 const releaseError = ref('');
 const returnError = ref('');
+const approveError = ref('');
 const returningRental = ref(null);
+const approvingRental = ref(null);
+const approveRemarks = ref('');
 const viewingRental = ref(null);
 
 const releaseForm = reactive({
@@ -663,10 +768,12 @@ function isOverdue(rental) {
 }
 
 function effectiveStatusLabel(rental) {
+    if (rental.status === 'pending_return') return 'Pending Approval';
     return isOverdue(rental) ? 'overdue' : rental.status;
 }
 
 function effectiveStatusColor(rental) {
+    if (rental.status === 'pending_return') return 'warning';
     if (isOverdue(rental)) return 'error';
     if (rental.status === 'returned') return 'success';
     return 'info';
@@ -776,17 +883,46 @@ async function submitReturn() {
             fd.append('return_inspection_photo', returnFile);
         }
 
-        await api.post(`/admin/rentals/${returningRental.value.id}/return`, fd, {
+        const { data } = await api.post(`/admin/rentals/${returningRental.value.id}/return`, fd, {
             headers: { 'Content-Type': 'multipart/form-data' },
         });
         returnDialog.value = false;
-        notify('Vehicle returned and moved to Maintenance for post-rental inspection.');
+        if (data.status === 'pending_return') {
+            notify('Return submitted for Admin approval.', 'warning');
+        } else {
+            notify('Return approved, vehicle moved to Maintenance, and thank-you email sent!');
+        }
         await fetchData();
     } catch (error) {
         const errors = error.response?.data?.errors;
         returnError.value = errors
             ? Object.values(errors).flat().join(' ')
             : (error.response?.data?.message || 'Unable to process return.');
+    } finally {
+        submitting.value = false;
+    }
+}
+
+function openApproveDialog(item) {
+    approveError.value = '';
+    approvingRental.value = item;
+    approveRemarks.value = item.remarks || '';
+    approveDialog.value = true;
+}
+
+async function confirmApproveReturn() {
+    if (!approvingRental.value) return;
+    approveError.value = '';
+    submitting.value = true;
+    try {
+        await api.post(`/admin/rentals/${approvingRental.value.id}/approve-return`, {
+            remarks: approveRemarks.value.trim() || null,
+        });
+        approveDialog.value = false;
+        notify('Return approved, vehicle moved to Maintenance, and thank-you email sent to customer!');
+        await fetchData();
+    } catch (error) {
+        approveError.value = error.response?.data?.message || 'Unable to approve return.';
     } finally {
         submitting.value = false;
     }

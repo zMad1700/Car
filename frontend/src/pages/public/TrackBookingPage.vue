@@ -170,7 +170,10 @@
             <div class="d-flex flex-wrap justify-space-between align-center ga-3">
                 <div class="text-body-2" style="color: #777777;">
                     <span v-if="booking.rental">
-                        <strong>Rental Status:</strong> <span class="text-capitalize">{{ booking.rental.status }}</span>
+                        <strong>Rental Status:</strong>
+                        <span class="text-capitalize">
+                            {{ booking.rental.status === 'pending_return' ? 'Pending Return Approval' : booking.rental.status }}
+                        </span>
                     </span>
                 </div>
                 <div class="d-flex flex-wrap align-center ga-2">

@@ -81,18 +81,41 @@
             >
                 <VehicleCard :vehicle="vehicle">
                     <template #actions>
-                        <v-btn
-                            :to="vehicle.status === 'available' ? `/book/${vehicle.id}` : undefined"
-                            :disabled="vehicle.status !== 'available'"
-                            :color="vehicle.status === 'available' ? 'primary' : 'grey'"
-                            variant="flat"
-                            block
-                            size="large"
-                            prepend-icon="mdi-calendar-check"
-                            class="font-weight-semibold"
-                        >
-                            {{ vehicle.status === 'available' ? 'Book Now' : unavailableLabel(vehicle.status) }}
-                        </v-btn>
+                        <div class="w-100 d-flex flex-column ga-2">
+                            <div
+                                v-if="vehicle.bookings?.length"
+                                class="text-caption px-3 py-1 rounded-lg d-flex align-center justify-space-between"
+                                style="background-color: #FFFBEB; border: 1px solid #FDE68A; color: #92400E;"
+                            >
+                                <span>
+                                    <v-icon icon="mdi-calendar-clock" size="14" class="mr-1" />
+                                    {{ vehicle.bookings.length }} reserved slot(s) &bull; Other dates open
+                                </span>
+                            </div>
+                            <div class="d-flex ga-2 w-100">
+                                <v-btn
+                                    :to="vehicle.status !== 'maintenance' ? `/book/${vehicle.id}` : undefined"
+                                    :disabled="vehicle.status === 'maintenance'"
+                                    :color="vehicle.status !== 'maintenance' ? 'primary' : 'grey'"
+                                    variant="flat"
+                                    size="large"
+                                    prepend-icon="mdi-calendar-check"
+                                    class="font-weight-semibold flex-grow-1"
+                                >
+                                    {{ vehicle.status === 'maintenance' ? 'Under Maintenance' : 'Book Now' }}
+                                </v-btn>
+                                <v-btn
+                                    v-if="vehicle.status !== 'maintenance'"
+                                    variant="outlined"
+                                    color="primary"
+                                    size="large"
+                                    icon="mdi-calendar-month"
+                                    aria-label="View availability calendar"
+                                    title="View Available Dates & Time Slots"
+                                    @click="openCalendar(vehicle)"
+                                />
+                            </div>
+                        </div>
                     </template>
                 </VehicleCard>
             </v-col>
@@ -188,6 +211,53 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
+
+        <!-- Vehicle Availability Calendar Dialog -->
+        <v-dialog v-model="calendarDialog" max-width="580">
+            <v-card class="luxury-card">
+                <v-card-title class="pa-4 d-flex align-center justify-space-between">
+                    <div>
+                        <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.12em;">
+                            {{ calendarVehicle?.brand }} {{ calendarVehicle?.model }} ({{ calendarVehicle?.year }})
+                        </div>
+                        <div class="font-display text-h6 font-weight-bold" style="color: #101D32;">
+                            Check Available Dates &amp; Time Slots
+                        </div>
+                    </div>
+                    <v-btn icon="mdi-close" variant="text" size="small" @click="calendarDialog = false" />
+                </v-card-title>
+                <v-divider style="border-color: #EFECE6;" />
+                <v-card-text class="pa-4">
+                    <VehicleAvailabilityCalendar
+                        v-if="calendarVehicle"
+                        :vehicle-id="calendarVehicle.id"
+                        :pickup-date="calendarPickup"
+                        :return-date="calendarReturn"
+                        @select-pickup-date="(v) => (calendarPickup = v)"
+                        @select-return-date="(v) => (calendarReturn = v)"
+                    />
+                </v-card-text>
+                <v-divider style="border-color: #EFECE6;" />
+                <v-card-actions class="pa-4">
+                    <v-btn variant="text" color="primary" @click="calendarDialog = false">Close</v-btn>
+                    <v-spacer />
+                    <v-btn
+                        v-if="calendarVehicle"
+                        :to="{
+                            path: `/book/${calendarVehicle.id}`,
+                            query: calendarPickup && calendarReturn ? { pickup: calendarPickup, return: calendarReturn } : undefined,
+                        }"
+                        color="secondary"
+                        variant="flat"
+                        class="font-weight-bold text-primary px-5"
+                        prepend-icon="mdi-calendar-check"
+                        @click="calendarDialog = false"
+                    >
+                        Book This Vehicle
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </v-container>
 </template>
 
@@ -195,17 +265,29 @@
 import { computed, onMounted, ref } from 'vue';
 import api from '@/plugins/axios';
 import VehicleCard from '@/components/VehicleCard.vue';
+import VehicleAvailabilityCalendar from '@/components/VehicleAvailabilityCalendar.vue';
 
 const vehicles = ref([]);
 const selectedVehicleId = ref(null);
 const modelsDialog = ref(false);
+const calendarDialog = ref(false);
+const calendarVehicle = ref(null);
+const calendarPickup = ref('');
+const calendarReturn = ref('');
 const search = ref('');
 const loading = ref(true);
 const error = ref('');
 
 const availableVehicles = computed(() =>
-    vehicles.value.filter((vehicle) => vehicle.status === 'available')
+    vehicles.value.filter((vehicle) => vehicle.status !== 'maintenance')
 );
+
+function openCalendar(vehicle) {
+    calendarVehicle.value = vehicle;
+    calendarPickup.value = '';
+    calendarReturn.value = '';
+    calendarDialog.value = true;
+}
 
 const selectedVehicle = computed(() =>
     vehicles.value.find((vehicle) => vehicle.id === selectedVehicleId.value) || null
