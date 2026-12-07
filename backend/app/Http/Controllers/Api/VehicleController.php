@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Booking;
 use App\Models\Vehicle;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -14,7 +16,15 @@ class VehicleController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = Vehicle::with('category');
+        $query = Vehicle::with([
+            'category',
+            'bookings' => function ($q) {
+                $q->whereIn('status', ['pending', 'confirmed'])
+                    ->where('return_date', '>=', now())
+                    ->select('id', 'vehicle_id', 'status', 'pickup_date', 'return_date')
+                    ->orderBy('pickup_date');
+            },
+        ]);
 
         if ($request->filled('category_id')) {
             $query->where('category_id', $request->integer('category_id'));
@@ -35,6 +45,17 @@ class VehicleController extends Controller
                     ->orWhere('model', 'like', $search)
                     ->orWhere('plate_number', 'like', $search);
             });
+        }
+
+        if ($request->filled('pickup_date') && $request->filled('return_date')) {
+            $pickup = Carbon::parse($request->input('pickup_date'));
+            $return = Carbon::parse($request->input('return_date'));
+
+            $query->where('status', '!=', 'maintenance')
+                ->whereDoesntHave('maintenances', fn ($mq) => $mq->where('status', 'ongoing'))
+                ->whereDoesntHave('bookings', function ($bq) use ($pickup, $return) {
+                    $bq->overlappingSchedule($pickup, $return);
+                });
         }
 
         $vehicles = $query->orderByDesc('id')->get();
@@ -65,6 +86,52 @@ class VehicleController extends Controller
         $vehicle->load(['category', 'maintenances']);
 
         return response()->json($vehicle);
+    }
+
+    /**
+     * Publicly return non-PII reserved booking slots for a vehicle's availability calendar.
+     */
+    public function availability(Vehicle $vehicle): JsonResponse
+    {
+        $maintenanceBlocked = $vehicle->status === 'maintenance'
+            || $vehicle->maintenances()->where('status', 'ongoing')->exists();
+
+        $reservedSlots = Booking::where('vehicle_id', $vehicle->id)
+            ->where(function ($q) {
+                $q->whereIn('status', ['pending', 'confirmed'])
+                    ->orWhereHas('rental', fn ($rq) => $rq->whereNull('date_in'));
+            })
+            ->where(function ($q) {
+                $q->where('return_date', '>=', now()->subDays(Booking::RETURN_BUFFER_DAYS)->startOfDay())
+                    ->orWhereHas('rental', fn ($rq) => $rq->whereNull('date_in'));
+            })
+            ->orderBy('pickup_date')
+            ->get(['id', 'status', 'pickup_date', 'return_date'])
+            ->map(function (Booking $b) {
+                return [
+                    'id' => $b->id,
+                    'status' => $b->status,
+                    'pickup_date' => $b->pickup_date?->toIso8601String(),
+                    'return_date' => $b->return_date?->toIso8601String(),
+                    'blocked_until' => $b->effectiveBlockedUntil()->toIso8601String(),
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'vehicle' => [
+                'id' => $vehicle->id,
+                'brand' => $vehicle->brand,
+                'model' => $vehicle->model,
+                'year' => $vehicle->year,
+                'plate_number' => $vehicle->plate_number,
+                'daily_rate' => $vehicle->daily_rate,
+                'status' => $vehicle->status,
+            ],
+            'buffer_days' => Booking::RETURN_BUFFER_DAYS,
+            'maintenance_blocked' => $maintenanceBlocked,
+            'reserved_slots' => $reservedSlots,
+        ]);
     }
 
     public function update(Request $request, Vehicle $vehicle): JsonResponse

@@ -91,15 +91,9 @@ class BookingController extends Controller
             ], 422);
         }
 
-        if ($vehicle->status !== 'available') {
-            return response()->json([
-                'message' => 'Only available vehicles can be booked.',
-            ], 422);
-        }
-
         if ($this->hasOverlappingBooking($vehicle->id, $pickupDate, $returnDate)) {
             return response()->json([
-                'message' => 'Vehicle is already booked for the selected pickup and return schedule.',
+                'message' => 'Vehicle is already reserved for the selected pickup and return schedule. Please choose another available date or time.',
             ], 422);
         }
 
@@ -336,13 +330,13 @@ class BookingController extends Controller
             ], 422);
         }
 
-        DB::transaction(function () use ($booking) {
-            $booking->update(['status' => 'confirmed']);
+        if ($this->hasOverlappingBooking($booking->vehicle_id, $booking->pickup_date, $booking->return_date, $booking->id)) {
+            return response()->json([
+                'message' => 'Cannot confirm: another booking already occupies this date and time slot.',
+            ], 422);
+        }
 
-            if ($booking->vehicle->status === 'available') {
-                $booking->vehicle->update(['status' => 'booked']);
-            }
-        });
+        $booking->update(['status' => 'confirmed']);
 
         $booking->load(['customer', 'vehicle.category']);
 
@@ -504,12 +498,25 @@ class BookingController extends Controller
 
     private function hasOverlappingBooking(int $vehicleId, Carbon $pickupDate, Carbon $returnDate, ?int $excludeBookingId = null): bool
     {
-        return Booking::where('vehicle_id', $vehicleId)
-            ->when($excludeBookingId, fn ($q) => $q->where('id', '!=', $excludeBookingId))
-            ->where('status', '!=', 'cancelled')
-            ->where('pickup_date', '<', $returnDate)
-            ->where('return_date', '>', $pickupDate)
+        $hasBookingConflict = Booking::where('vehicle_id', $vehicleId)
+            ->overlappingSchedule($pickupDate, $returnDate, $excludeBookingId)
             ->exists();
+
+        if ($hasBookingConflict) {
+            return true;
+        }
+
+        // Also block immediate pickups if an active rental has not yet been returned
+        if ($pickupDate->lte(now()->addMinutes(5))) {
+            return Booking::where('vehicle_id', $vehicleId)
+                ->when($excludeBookingId, fn ($q) => $q->where('id', '!=', $excludeBookingId))
+                ->where('status', '!=', 'cancelled')
+                ->whereHas('rental', fn ($rq) => $rq->whereNull('date_in'))
+                ->where('pickup_date', '<=', $returnDate->copy()->addDays(Booking::RETURN_BUFFER_DAYS)->endOfDay())
+                ->exists();
+        }
+
+        return false;
     }
 
     private function generateReferenceCode(): string

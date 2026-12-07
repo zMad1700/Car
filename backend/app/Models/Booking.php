@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class Booking extends Model
 {
     use HasFactory;
+
+    public const RETURN_BUFFER_DAYS = 1;
 
     protected $fillable = [
         'reference_code',
@@ -59,5 +63,29 @@ class Booking extends Model
     public function emailLogs(): HasMany
     {
         return $this->hasMany(EmailLog::class);
+    }
+
+    /**
+     * Post-return turnaround window: e.g., return on the 9th blocks through the end of the 10th; 11th onwards is open.
+     */
+    public function effectiveBlockedUntil(): Carbon
+    {
+        return $this->return_date->copy()->addDays(self::RETURN_BUFFER_DAYS)->endOfDay();
+    }
+
+    public function scopeOverlappingSchedule(
+        Builder $query,
+        Carbon $pickupDate,
+        Carbon $returnDate,
+        ?int $excludeBookingId = null
+    ): Builder {
+        $existingCutoff = $pickupDate->copy()->subDays(self::RETURN_BUFFER_DAYS)->startOfDay();
+        $newBlockedUntil = $returnDate->copy()->addDays(self::RETURN_BUFFER_DAYS)->endOfDay();
+
+        return $query
+            ->when($excludeBookingId, fn ($q) => $q->where('id', '!=', $excludeBookingId))
+            ->where('status', '!=', 'cancelled')
+            ->where('pickup_date', '<=', $newBlockedUntil)
+            ->where('return_date', '>=', $existingCutoff);
     }
 }

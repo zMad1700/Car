@@ -19,6 +19,7 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:lo
 Route::get('/categories', [VehicleCategoryController::class, 'index']);
 Route::get('/vehicles', [VehicleController::class, 'index']);
 Route::get('/vehicles/{vehicle}', [VehicleController::class, 'show']);
+Route::get('/vehicles/{vehicle}/availability', [VehicleController::class, 'availability'])->middleware('throttle:public-lookup');
 
 Route::post('/bookings', [BookingController::class, 'store'])->middleware('throttle:booking-submit');
 Route::post('/bookings/track', [BookingController::class, 'track'])->middleware('throttle:public-lookup');
@@ -89,6 +90,9 @@ Route::middleware(['auth:sanctum', 'staff_portal'])->prefix('admin')->group(func
         Route::get('/reports/most-rented', [ReportController::class, 'mostRentedVehicles']);
         Route::get('/reports/overdue', [ReportController::class, 'overdueRentals']);
         Route::get('/reports/summary', [ReportController::class, 'summary']);
+
+        // Admin approval for rental returns (triggers Gmail thank-you notice)
+        Route::post('/rentals/{rental}/approve-return', [RentalController::class, 'approveReturn']);
 
         // Security audit logs
         Route::get('/security-logs', [SecurityLogController::class, 'index']);
