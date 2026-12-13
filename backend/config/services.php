@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'google_apps_script_mail' => [
+        'webhook_url' => env('GOOGLE_APPS_SCRIPT_MAIL_URL'),
+        'token' => env('GOOGLE_APPS_SCRIPT_MAIL_TOKEN'),
+    ],
+
 ];

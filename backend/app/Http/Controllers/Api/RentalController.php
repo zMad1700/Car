@@ -5,16 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Mail\RentalReturned;
 use App\Models\Booking;
-use App\Models\EmailLog;
 use App\Models\Maintenance;
 use App\Models\Rental;
+use App\Support\BookingMailer;
 use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -329,27 +327,12 @@ class RentalController extends Controller
             return;
         }
 
-        $subject = "Car Rental Vehicle Returned - Thank You! ({$booking->reference_code})";
-        $status = 'sent';
-
-        try {
-            Mail::to($recipient)->send(new RentalReturned($rental));
-        } catch (\Throwable $e) {
-            $status = 'failed';
-            Log::error('Rental return email failed', [
-                'rental_id' => $rental->id,
-                'booking_id' => $booking->id,
-                'recipient' => $recipient,
-                'error' => $e->getMessage(),
-            ]);
-        }
-
-        EmailLog::create([
-            'booking_id' => $booking->id,
-            'sent_to' => $recipient,
-            'subject' => $subject,
-            'status' => $status,
-            'sent_at' => now(),
-        ]);
+        BookingMailer::send(
+            new RentalReturned($rental),
+            $booking->id,
+            $recipient,
+            "Car Rental Vehicle Returned - Thank You! ({$booking->reference_code})",
+            ['rental_id' => $rental->id]
+        );
     }
 }

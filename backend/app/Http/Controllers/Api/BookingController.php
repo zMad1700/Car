@@ -6,16 +6,14 @@ use App\Http\Controllers\Controller;
 use App\Mail\BookingConfirmation;
 use App\Models\Booking;
 use App\Models\Customer;
-use App\Models\EmailLog;
 use App\Models\Payment;
 use App\Models\Vehicle;
+use App\Support\BookingMailer;
 use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -543,26 +541,11 @@ class BookingController extends Controller
 
     private function sendBookingEmail(Booking $booking, string $subject): void
     {
-        $recipient = $booking->customer->email;
-        $status = 'sent';
-
-        try {
-            Mail::to($recipient)->send(new BookingConfirmation($booking, $subject));
-        } catch (\Throwable $e) {
-            $status = 'failed';
-            Log::error('Booking confirmation email failed', [
-                'booking_id' => $booking->id,
-                'recipient' => $recipient,
-                'error' => $e->getMessage(),
-            ]);
-        }
-
-        EmailLog::create([
-            'booking_id' => $booking->id,
-            'sent_to' => $recipient,
-            'subject' => $subject,
-            'status' => $status,
-            'sent_at' => now(),
-        ]);
+        BookingMailer::send(
+            new BookingConfirmation($booking, $subject),
+            $booking->id,
+            $booking->customer->email,
+            $subject
+        );
     }
 }

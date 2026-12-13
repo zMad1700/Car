@@ -10,6 +10,7 @@ use App\Models\Vehicle;
 use App\Models\VehicleCategory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
@@ -700,6 +701,89 @@ class BackendApiTest extends TestCase
             'booking_id' => $bookingId,
             'type' => 'refund',
             'amount' => '-500.00',
+        ]);
+    }
+
+    public function test_google_apps_script_webhook_dispatches_and_logs_emails(): void
+    {
+        Mail::fake();
+
+        config([
+            'services.google_apps_script_mail.webhook_url' => 'https://script.google.com/macros/s/test-deploy/exec',
+            'services.google_apps_script_mail.token' => 'relay-secret',
+        ]);
+
+        Http::fake([
+            'https://script.google.com/*' => Http::sequence()
+                ->push(['ok' => true], 200)
+                ->push(['ok' => false, 'error' => 'Unauthorized token'], 200),
+        ]);
+
+        $admin = User::factory()->admin()->create([
+            'email' => 'admin-gas@carrental.com',
+        ]);
+        $category = VehicleCategory::factory()->create(['name' => 'Hatchback']);
+        $vehicle = Vehicle::factory()->create([
+            'category_id' => $category->id,
+            'plate_number' => 'GAS-101',
+            'daily_rate' => 1400,
+            'status' => 'available',
+        ]);
+
+        $pickup = now()->addDays(2)->setTime(9, 0);
+        $return = now()->addDays(3)->setTime(9, 0);
+
+        $createRes = $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Maria Santos',
+            'address' => 'Digos City',
+            'contact_number' => '09171234567',
+            'email' => 'maria@gmail.com',
+            'pickup_date' => $pickup->toDateTimeString(),
+            'return_date' => $return->toDateTimeString(),
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        $bookingId = $createRes->json('id');
+        $referenceCode = $createRes->json('reference_code');
+
+        Sanctum::actingAs($admin);
+
+        // 1st relay call succeeds -> logs sent and skips SMTP Mail::send
+        $this->postJson("/api/admin/bookings/{$bookingId}/confirm")
+            ->assertStatus(200)
+            ->assertJsonPath('status', 'confirmed');
+
+        Mail::assertNothingSent();
+
+        Http::assertSent(function ($request) use ($referenceCode) {
+            return $request->url() === 'https://script.google.com/macros/s/test-deploy/exec'
+                && $request['token'] === 'relay-secret'
+                && $request['to'] === 'maria@gmail.com'
+                && str_contains($request['subject'], $referenceCode)
+                && str_contains($request['htmlBody'], 'Maria Santos');
+        });
+
+        $this->assertDatabaseHas('email_logs', [
+            'booking_id' => $bookingId,
+            'sent_to' => 'maria@gmail.com',
+            'subject' => "Car Rental Booking Confirmed - {$referenceCode}",
+            'status' => 'sent',
+        ]);
+
+        // 2nd relay call returns ok=false -> still updates status and logs failed
+        $this->postJson("/api/admin/bookings/{$bookingId}/cancel", [
+            'cancellation_reason' => 'Relay failure test',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'cancelled');
+
+        $this->assertDatabaseHas('email_logs', [
+            'booking_id' => $bookingId,
+            'sent_to' => 'maria@gmail.com',
+            'subject' => "Car Rental Booking Cancelled - {$referenceCode}",
+            'status' => 'failed',
         ]);
     }
 }
