@@ -9,20 +9,53 @@
                     Reports
                 </h1>
                 <p class="text-body-2 mt-1" style="color: #777777;">
-                    Inspect income breakdowns, top-performing vehicles, and overdue rental alerts.
+                    Visualize income trends, fleet performance, and overdue alerts—and export reports in PDF, Word, Excel, or CSV.
                 </p>
             </div>
 
             <div class="d-flex flex-wrap align-center ga-2">
-                <v-btn
-                    color="secondary"
-                    variant="flat"
-                    prepend-icon="mdi-file-excel-outline"
-                    class="font-weight-bold text-primary px-5"
-                    @click="openSummaryModal"
-                >
-                    Generate Summary Report
-                </v-btn>
+                <!-- Export Report Dropdown Menu -->
+                <v-menu location="bottom end" offset="6">
+                    <template #activator="{ props: menuProps }">
+                        <v-btn
+                            v-bind="menuProps"
+                            color="secondary"
+                            variant="flat"
+                            prepend-icon="mdi-export-variant"
+                            append-icon="mdi-chevron-down"
+                            class="font-weight-bold text-primary px-5"
+                        >
+                            Export Report
+                        </v-btn>
+                    </template>
+
+                    <v-card class="luxury-card" width="270" style="border-top: 3px solid #C6A15B !important;">
+                        <div class="px-4 pt-3 pb-1 text-caption font-weight-bold text-uppercase" style="color: #777777; letter-spacing: 0.1em;">
+                            Choose Export Format
+                        </div>
+                        <v-list density="comfortable" nav class="pa-2">
+                            <v-list-item
+                                v-for="fmt in exportFormats"
+                                :key="fmt.value"
+                                rounded="lg"
+                                @click="openExportDialog(fmt.value)"
+                            >
+                                <template #prepend>
+                                    <v-avatar size="34" rounded="lg" :color="fmt.bg" class="mr-1">
+                                        <v-icon :icon="fmt.icon" :color="fmt.color" size="20" />
+                                    </v-avatar>
+                                </template>
+                                <v-list-item-title class="font-weight-bold text-body-2" style="color: #101D32;">
+                                    {{ fmt.label }}
+                                </v-list-item-title>
+                                <v-list-item-subtitle class="text-caption">
+                                    {{ fmt.subtitle }}
+                                </v-list-item-subtitle>
+                            </v-list-item>
+                        </v-list>
+                    </v-card>
+                </v-menu>
+
                 <v-btn
                     variant="outlined"
                     color="primary"
@@ -37,7 +70,7 @@
 
         <v-card class="luxury-card overflow-hidden mb-6">
             <v-tabs v-model="activeTab" color="primary" bg-color="surface" class="d-print-none" style="border-bottom: 1px solid #EFECE6;">
-                <v-tab value="income" prepend-icon="mdi-cash-multiple">Income Report</v-tab>
+                <v-tab value="income" prepend-icon="mdi-chart-areaspline">Income &amp; Analytics</v-tab>
                 <v-tab value="most-rented" prepend-icon="mdi-trophy-outline">Most Rented Vehicles</v-tab>
                 <v-tab value="overdue" prepend-icon="mdi-alert-circle-outline">
                     Overdue Rentals
@@ -48,7 +81,7 @@
             </v-tabs>
 
             <v-window v-model="activeTab">
-                <!-- Income Report Tab -->
+                <!-- Income & Analytics Tab -->
                 <v-window-item value="income" class="pa-6">
                     <v-row dense align="center" class="mb-5 d-print-none">
                         <v-col cols="12" sm="4" md="3">
@@ -70,7 +103,7 @@
                             />
                         </v-col>
                         <v-col cols="12" sm="4" md="4" class="d-flex ga-2">
-                            <v-btn color="primary" variant="flat" @click="fetchIncome">
+                            <v-btn color="primary" variant="flat" @click="applyIncomeFilter">
                                 Apply Filter
                             </v-btn>
                             <v-btn variant="text" color="primary" @click="resetIncomeFilter">
@@ -79,6 +112,7 @@
                         </v-col>
                     </v-row>
 
+                    <!-- KPI Cards -->
                     <v-row class="mb-6">
                         <v-col cols="12" md="4">
                             <v-card color="primary" rounded="lg" class="pa-5 text-white h-100" style="border-bottom: 3px solid #C6A15B;">
@@ -139,6 +173,19 @@
                         </v-col>
                     </v-row>
 
+                    <!-- Interactive Charts Dashboard -->
+                    <ReportsAnalyticsCharts
+                        mode="overview"
+                        :payments="incomeReport.payments || []"
+                        :by-method="incomeReport.by_method"
+                        :summary="overviewSummary"
+                        class="mb-6"
+                    />
+
+                    <!-- Transactions Table -->
+                    <div class="text-caption font-weight-bold text-uppercase mb-3" style="color: #C6A15B; letter-spacing: 0.1em;">
+                        Payment Transactions
+                    </div>
                     <v-table hover>
                         <thead>
                             <tr>
@@ -172,7 +219,7 @@
 
                 <!-- Most Rented Vehicles Tab -->
                 <v-window-item value="most-rented" class="pa-6">
-                    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4 d-print-none">
+                    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-5 d-print-none">
                         <div class="text-body-2" style="color: #777777;">
                             Basis controls whether unreturned confirmed bookings count toward rentals and revenue.
                         </div>
@@ -188,6 +235,13 @@
                             <v-btn value="confirmed_and_completed" size="small">Confirmed &amp; Completed</v-btn>
                         </v-btn-toggle>
                     </div>
+
+                    <!-- Top Vehicles Horizontal Bar Chart -->
+                    <ReportsAnalyticsCharts
+                        mode="vehicles"
+                        :vehicles="mostRented"
+                    />
+
                     <v-table hover>
                         <thead>
                             <tr>
@@ -289,8 +343,8 @@
             </v-window>
         </v-card>
 
-        <!-- Executive Summary Report Builder & Excel Export Dialog -->
-        <v-dialog v-model="summaryDialog" max-width="960" scrollable>
+        <!-- Multi-Format Export Report Dialog -->
+        <v-dialog v-model="exportDialog" max-width="960" scrollable>
             <v-card class="luxury-card" style="border-top: 4px solid #C6A15B !important;">
                 <v-card-title class="pa-5 d-flex align-center justify-space-between d-print-none">
                     <div>
@@ -298,14 +352,46 @@
                             Submission-Ready Analytics
                         </div>
                         <div class="font-display text-h5 font-weight-bold" style="color: #101D32;">
-                            Generate Summary Report (Excel)
+                            Export Report ({{ activeFormatMeta.shortLabel }})
                         </div>
                     </div>
-                    <v-btn icon="mdi-close" variant="text" size="small" @click="summaryDialog = false" />
+                    <v-btn icon="mdi-close" variant="text" size="small" @click="exportDialog = false" />
                 </v-card-title>
                 <v-divider class="d-print-none" style="border-color: #EFECE6;" />
 
                 <v-card-text class="pa-5">
+                    <!-- Format Selector Row -->
+                    <div class="mb-5 d-print-none">
+                        <div class="text-caption font-weight-bold text-uppercase mb-2" style="color: #777777; letter-spacing: 0.08em;">
+                            Export Format
+                        </div>
+                        <v-row dense>
+                            <v-col v-for="fmt in exportFormats" :key="fmt.value" cols="6" sm="3">
+                                <v-card
+                                    variant="outlined"
+                                    rounded="lg"
+                                    class="pa-3 cursor-pointer d-flex align-center ga-3 h-100"
+                                    :style="selectedFormat === fmt.value
+                                        ? 'border: 2px solid #101D32; background-color: #FAF9F6;'
+                                        : 'border-color: #E6E4DD;'"
+                                    @click="selectedFormat = fmt.value"
+                                >
+                                    <v-avatar size="36" rounded="lg" :color="fmt.bg">
+                                        <v-icon :icon="fmt.icon" :color="fmt.color" size="20" />
+                                    </v-avatar>
+                                    <div>
+                                        <div class="text-body-2 font-weight-bold" style="color: #101D32; line-height: 1.2;">
+                                            {{ fmt.shortLabel }}
+                                        </div>
+                                        <div class="text-caption" style="color: #777777;">
+                                            .{{ fmt.value }}
+                                        </div>
+                                    </div>
+                                </v-card>
+                            </v-col>
+                        </v-row>
+                    </div>
+
                     <!-- Report Configuration Controls -->
                     <v-row dense class="mb-4 d-print-none">
                         <v-col cols="12" sm="6" md="4">
@@ -367,7 +453,7 @@
                         <v-col cols="12" class="mt-2">
                             <v-text-field
                                 v-model="summaryOptions.notes"
-                                label="Remarks / Management Notes (included in Excel & Print)"
+                                label="Remarks / Management Notes (included in exported report)"
                                 density="comfortable"
                                 hide-details
                             />
@@ -521,16 +607,15 @@
                             </v-col>
                         </v-row>
 
-                        <v-alert type="info" variant="tonal" density="compact" icon="mdi-microsoft-excel" class="d-print-none">
-                            Downloading Excel generates a formatted <strong>3-sheet `.xlsx` workbook</strong>:
-                            <strong>Summary Report</strong>, <strong>Transactions</strong> ({{ summaryData.transactions?.length || 0 }} rows), and <strong>Vehicle Performance</strong>.
+                        <v-alert type="info" variant="tonal" density="compact" :icon="activeFormatMeta.icon" class="d-print-none">
+                            {{ activeFormatMeta.detail }}
                         </v-alert>
                     </div>
                 </v-card-text>
 
                 <v-divider class="d-print-none" style="border-color: #EFECE6;" />
                 <v-card-actions class="pa-4 d-print-none">
-                    <v-btn variant="text" color="primary" @click="summaryDialog = false">
+                    <v-btn variant="text" color="primary" @click="exportDialog = false">
                         Close
                     </v-btn>
                     <v-spacer />
@@ -541,18 +626,18 @@
                         :disabled="!summaryData"
                         @click="printReport"
                     >
-                        Print / PDF
+                        Print
                     </v-btn>
                     <v-btn
-                        color="success"
+                        color="secondary"
                         variant="flat"
-                        prepend-icon="mdi-microsoft-excel"
-                        class="font-weight-bold px-5"
-                        :loading="exportingExcel"
+                        :prepend-icon="activeFormatMeta.icon"
+                        class="font-weight-bold text-primary px-5"
+                        :loading="exporting"
                         :disabled="!summaryData || loadingSummary"
-                        @click="downloadExcelReport"
+                        @click="downloadSelectedReport"
                     >
-                        Download Excel (.xlsx)
+                        Download {{ activeFormatMeta.shortLabel }} (.{{ selectedFormat }})
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -565,22 +650,26 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import api from '@/plugins/axios';
-import { exportSummaryReportToExcel } from '@/utils/exportSummaryExcel';
+import ReportsAnalyticsCharts from '@/components/ReportsAnalyticsCharts.vue';
+import { exportSummaryReport } from '@/utils/exportSummaryFormats';
 
 const activeTab = ref('income');
 const loading = ref(false);
 const mostRentedBasis = ref('completed');
 
-const summaryDialog = ref(false);
+const exportDialog = ref(false);
+const selectedFormat = ref('pdf');
 const loadingSummary = ref(false);
-const exportingExcel = ref(false);
+const exporting = ref(false);
 const summaryError = ref('');
 const summaryData = ref(null);
+const overviewSummary = ref(null);
+
 const summaryFilters = reactive({
     period: 'this_month',
-    basis: 'completed',
+    basis: 'confirmed_and_completed',
     date_from: '',
     date_to: '',
 });
@@ -593,6 +682,53 @@ const snackbar = reactive({
     text: '',
     color: 'success',
 });
+
+const exportFormats = [
+    {
+        value: 'pdf',
+        label: 'PDF Document (.pdf)',
+        shortLabel: 'PDF',
+        subtitle: 'Formatted executive report',
+        detail: 'Generates a print-ready A4 PDF with Navy & Gold branding, executive KPIs, vehicle performance, and payment transactions.',
+        icon: 'mdi-file-pdf-box',
+        color: '#B83B3B',
+        bg: 'rgba(184, 59, 59, 0.12)',
+    },
+    {
+        value: 'docx',
+        label: 'Word Document (.docx)',
+        shortLabel: 'Word',
+        subtitle: 'Editable Microsoft Word file',
+        detail: 'Generates an editable Microsoft Word (.docx) document with formatted headings and structured tables.',
+        icon: 'mdi-file-word-box',
+        color: '#1D4ED8',
+        bg: 'rgba(29, 78, 216, 0.12)',
+    },
+    {
+        value: 'xlsx',
+        label: 'Excel Workbook (.xlsx)',
+        shortLabel: 'Excel',
+        subtitle: 'Multi-sheet styled workbook',
+        detail: 'Generates a styled 3-sheet Excel workbook: Summary Report, Transactions, and Vehicle Performance.',
+        icon: 'mdi-file-excel-box',
+        color: '#2E7D5B',
+        bg: 'rgba(46, 125, 91, 0.12)',
+    },
+    {
+        value: 'csv',
+        label: 'CSV File (.csv)',
+        shortLabel: 'CSV',
+        subtitle: 'Plain spreadsheet data',
+        detail: 'Generates a UTF-8 CSV file containing summary metrics, vehicle performance, and payment transactions.',
+        icon: 'mdi-file-delimited-outline',
+        color: '#101D32',
+        bg: 'rgba(16, 29, 50, 0.1)',
+    },
+];
+
+const activeFormatMeta = computed(
+    () => exportFormats.find((f) => f.value === selectedFormat.value) || exportFormats[0]
+);
 
 const periodOptions = [
     { title: 'This Month', value: 'this_month' },
@@ -614,7 +750,7 @@ const incomeFilters = reactive({
 
 const incomeReport = ref({
     total_income: 0,
-    by_type: { deposit: 0, rental: 0, penalty: 0 },
+    by_type: { deposit: 0, rental: 0, penalty: 0, refund: 0 },
     by_method: { cash: 0, gcash: 0, card: 0 },
     payments: [],
 });
@@ -658,10 +794,34 @@ async function fetchIncome() {
     incomeReport.value = data;
 }
 
+async function fetchOverviewSummary() {
+    const params = {
+        basis: 'confirmed_and_completed',
+    };
+    if (incomeFilters.date_from || incomeFilters.date_to) {
+        params.period = 'custom';
+        if (incomeFilters.date_from) params.date_from = incomeFilters.date_from;
+        if (incomeFilters.date_to) params.date_to = incomeFilters.date_to;
+    } else {
+        params.period = 'all_time';
+    }
+    const { data } = await api.get('/admin/reports/summary', { params });
+    overviewSummary.value = data;
+}
+
+async function applyIncomeFilter() {
+    loading.value = true;
+    try {
+        await Promise.all([fetchIncome(), fetchOverviewSummary()]);
+    } finally {
+        loading.value = false;
+    }
+}
+
 function resetIncomeFilter() {
     incomeFilters.date_from = '';
     incomeFilters.date_to = '';
-    fetchIncome();
+    applyIncomeFilter();
 }
 
 async function fetchMostRented() {
@@ -671,8 +831,9 @@ async function fetchMostRented() {
     mostRented.value = data;
 }
 
-function openSummaryModal() {
-    summaryDialog.value = true;
+function openExportDialog(format = 'pdf') {
+    selectedFormat.value = format;
+    exportDialog.value = true;
     fetchSummaryReport();
 }
 
@@ -691,37 +852,38 @@ async function fetchSummaryReport() {
         const { data } = await api.get('/admin/reports/summary', { params });
         summaryData.value = data;
     } catch (error) {
-        summaryError.value = error.response?.data?.message || 'Failed to generate summary report.';
+        summaryError.value = error.response?.data?.message || 'Failed to load summary report.';
     } finally {
         loadingSummary.value = false;
     }
 }
 
-async function downloadExcelReport() {
+async function downloadSelectedReport() {
     if (!summaryData.value) return;
-    exportingExcel.value = true;
+    exporting.value = true;
     try {
-        const filename = await exportSummaryReportToExcel(summaryData.value, {
+        const filename = await exportSummaryReport(selectedFormat.value, summaryData.value, {
             title: summaryOptions.title,
             notes: summaryOptions.notes,
         });
         snackbar.color = 'success';
-        snackbar.text = `Excel report downloaded: ${filename}`;
+        snackbar.text = `${activeFormatMeta.value.shortLabel} report downloaded: ${filename}`;
         snackbar.show = true;
     } catch (error) {
         snackbar.color = 'error';
-        snackbar.text = 'Failed to export Excel report.';
+        snackbar.text = `Failed to export ${activeFormatMeta.value.shortLabel} report.`;
         snackbar.show = true;
     } finally {
-        exportingExcel.value = false;
+        exporting.value = false;
     }
 }
 
 async function fetchAllReports() {
     loading.value = true;
     try {
-        const [, , overdueRes] = await Promise.all([
+        const [, , , overdueRes] = await Promise.all([
             fetchIncome(),
+            fetchOverviewSummary(),
             fetchMostRented(),
             api.get('/admin/reports/overdue'),
         ]);
