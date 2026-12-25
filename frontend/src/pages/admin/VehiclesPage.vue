@@ -92,7 +92,7 @@
                     sm="6"
                     lg="4"
                 >
-                    <VehicleCard :vehicle="vehicle" show-plate>
+                    <VehicleCard :vehicle="vehicle" show-plate class="h-100">
                         <template #actions>
                             <v-btn
                                 variant="outlined"
