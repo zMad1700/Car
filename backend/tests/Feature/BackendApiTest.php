@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mail\BookingConfirmation;
+use App\Mail\RefundStatusUpdated;
 use App\Mail\RentalReturned;
 use App\Models\Booking;
 use App\Models\User;
@@ -228,6 +229,21 @@ class BackendApiTest extends TestCase
             'refund_method' => 'gcash',
         ])->assertStatus(200);
 
+        // Full rental balance must be settled before vehicle release (4000 total - 500 deposit = 3500 remaining)
+        $this->postJson('/api/admin/rentals/release', [
+            'booking_id' => $booking->id,
+            'date_out' => $pickup->toDateTimeString(),
+            'odometer_out' => 15000,
+            'remarks' => 'Should fail before full payment',
+        ])->assertStatus(422);
+
+        $this->postJson('/api/admin/payments', [
+            'booking_id' => $booking->id,
+            'amount' => 3500,
+            'type' => 'rental',
+            'method' => 'gcash',
+        ])->assertStatus(201);
+
         $releaseRes = $this->postJson('/api/admin/rentals/release', [
             'booking_id' => $booking->id,
             'date_out' => $pickup->toDateTimeString(),
@@ -261,11 +277,11 @@ class BackendApiTest extends TestCase
             'status' => 'ongoing',
         ]);
 
-        // Record payment
+        // Record late penalty payment (500 deposit + 3500 rental + 2500 = 6500 total income for summary checks)
         $this->postJson('/api/admin/payments', [
             'booking_id' => $booking->id,
-            'amount' => 6000,
-            'type' => 'rental',
+            'amount' => 2500,
+            'type' => 'penalty',
             'method' => 'gcash',
         ])->assertStatus(201)
             ->assertJsonPath('method', 'gcash');
@@ -525,8 +541,14 @@ class BackendApiTest extends TestCase
 
         $bookingId = $bookingRes->json('id');
 
-        // Employee can process reservation (confirm), release vehicle with pickup inspection photo, update status, return with photo, record payment, report maintenance
+        // Employee confirms and settles full remaining balance before releasing vehicle
         $this->withToken($empToken)->postJson("/api/admin/bookings/{$bookingId}/confirm")->assertStatus(200);
+        $this->withToken($empToken)->postJson('/api/admin/payments', [
+            'booking_id' => $bookingId,
+            'amount' => 4500,
+            'type' => 'rental',
+            'method' => 'cash',
+        ])->assertStatus(201);
 
         $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 
@@ -683,7 +705,7 @@ class BackendApiTest extends TestCase
             ->assertJsonPath('total_days', 3)
             ->assertJsonPath('total_amount', '11400.00');
 
-        // Customer cancels confirmed booking -> status cancelled, vehicle restored to available, simulated refund created
+        // Customer cancels confirmed booking -> status cancelled, vehicle restored to available, policy refund request created
         $this->postJson('/api/bookings/cancel', [
             'reference_code' => $referenceCode,
             'email' => 'kenny.toy17@gmail.com',
@@ -697,10 +719,9 @@ class BackendApiTest extends TestCase
             'status' => 'available',
         ]);
 
-        $this->assertDatabaseHas('payments', [
+        $this->assertDatabaseHas('refund_requests', [
             'booking_id' => $bookingId,
-            'type' => 'refund',
-            'amount' => '-500.00',
+            'amount_paid' => '500.00',
         ]);
     }
 
@@ -821,6 +842,12 @@ class BackendApiTest extends TestCase
 
         Sanctum::actingAs($admin);
         $this->postJson("/api/admin/bookings/{$bookingId}/confirm")->assertStatus(200);
+        $this->postJson('/api/admin/payments', [
+            'booking_id' => $bookingId,
+            'amount' => 8500,
+            'type' => 'rental',
+            'method' => 'cash',
+        ])->assertStatus(201);
 
         $releaseRes = $this->postJson('/api/admin/rentals/release', [
             'booking_id' => $bookingId,
@@ -947,5 +974,348 @@ class BackendApiTest extends TestCase
             'id' => $vehicle->id,
             'status' => 'available',
         ]);
+    }
+
+    public function test_admin_can_create_admin_and_employee_accounts_with_mandatory_first_login_password_change(): void
+    {
+        $rootAdmin = User::factory()->admin()->create([
+            'email' => 'root-admin@carrental.com',
+            'password' => 'RootPass123',
+            'must_change_password' => false,
+        ]);
+
+        $rootLogin = $this->postJson('/api/login', [
+            'email' => 'root-admin@carrental.com',
+            'password' => 'RootPass123',
+        ])->assertStatus(200)
+            ->assertJsonPath('user.must_change_password', false);
+
+        $rootToken = $rootLogin->json('token');
+
+        // Root admin cannot delete own account
+        $this->withToken($rootToken)
+            ->deleteJson("/api/admin/employees/{$rootAdmin->id}")
+            ->assertStatus(422);
+
+        // 1. Create a new Admin account -> must_change_password = true
+        $newAdminRes = $this->withToken($rootToken)->postJson('/api/admin/employees', [
+            'name' => 'Second Admin',
+            'email' => 'second-admin@carrental.com',
+            'role' => 'admin',
+            'password' => 'DefaultAdm1',
+        ])->assertStatus(201)
+            ->assertJsonPath('role', 'admin')
+            ->assertJsonPath('must_change_password', true);
+
+        // 2. Create a new Employee account -> must_change_password = true
+        $this->withToken($rootToken)->postJson('/api/admin/employees', [
+            'name' => 'Desk Employee',
+            'email' => 'desk-emp@carrental.com',
+            'role' => 'employee',
+            'password' => 'DefaultEmp1',
+        ])->assertStatus(201)
+            ->assertJsonPath('role', 'employee')
+            ->assertJsonPath('must_change_password', true);
+
+        // Index returns both Admin and Employee accounts
+        $this->withToken($rootToken)
+            ->getJson('/api/admin/employees')
+            ->assertStatus(200)
+            ->assertJsonCount(3);
+
+        // 3. New Admin logs in for the first time -> blocked from ALL dashboard/system endpoints until password changed
+        $this->app['auth']->forgetGuards();
+        $adminFirstLogin = $this->postJson('/api/login', [
+            'email' => 'second-admin@carrental.com',
+            'password' => 'DefaultAdm1',
+        ])->assertStatus(200)
+            ->assertJsonPath('user.must_change_password', true);
+
+        $newAdminToken = $adminFirstLogin->json('token');
+
+        $this->withToken($newAdminToken)
+            ->getJson('/api/admin/dashboard')
+            ->assertStatus(403)
+            ->assertJsonPath('must_change_password', true);
+
+        $this->withToken($newAdminToken)
+            ->getJson('/api/admin/employees')
+            ->assertStatus(403)
+            ->assertJsonPath('must_change_password', true);
+
+        // /me is allowed so frontend can inspect must_change_password
+        $this->withToken($newAdminToken)
+            ->getJson('/api/admin/me')
+            ->assertStatus(200)
+            ->assertJsonPath('user.must_change_password', true);
+
+        // Reusing default password is rejected
+        $this->withToken($newAdminToken)->postJson('/api/admin/change-password', [
+            'current_password' => 'DefaultAdm1',
+            'password' => 'DefaultAdm1',
+            'password_confirmation' => 'DefaultAdm1',
+        ])->assertStatus(422);
+
+        // Changing to a unique password unlocks full Admin access
+        $adminPwRes = $this->withToken($newAdminToken)->postJson('/api/admin/change-password', [
+            'current_password' => 'DefaultAdm1',
+            'password' => 'UniqueAdmin2026',
+            'password_confirmation' => 'UniqueAdmin2026',
+        ])->assertStatus(200)
+            ->assertJsonPath('user.must_change_password', false);
+
+        $unlockedAdminToken = $adminPwRes->json('token');
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($unlockedAdminToken)->getJson('/api/admin/dashboard')->assertStatus(200);
+        $this->withToken($unlockedAdminToken)->getJson('/api/admin/employees')->assertStatus(200);
+        $this->withToken($unlockedAdminToken)->getJson('/api/admin/reports/income')->assertStatus(200);
+
+        // 4. New Employee logs in for the first time -> blocked until password changed, then gets Employee-only permissions
+        $this->app['auth']->forgetGuards();
+        $empFirstLogin = $this->postJson('/api/login', [
+            'email' => 'desk-emp@carrental.com',
+            'password' => 'DefaultEmp1',
+        ])->assertStatus(200)
+            ->assertJsonPath('user.must_change_password', true);
+
+        $empToken = $empFirstLogin->json('token');
+
+        $this->withToken($empToken)
+            ->getJson('/api/admin/dashboard')
+            ->assertStatus(403)
+            ->assertJsonPath('must_change_password', true);
+
+        $this->withToken($empToken)
+            ->getJson('/api/admin/bookings')
+            ->assertStatus(403)
+            ->assertJsonPath('must_change_password', true);
+
+        $empPwRes = $this->withToken($empToken)->postJson('/api/admin/change-password', [
+            'current_password' => 'DefaultEmp1',
+            'password' => 'UniqueEmp2026',
+            'password_confirmation' => 'UniqueEmp2026',
+        ])->assertStatus(200)
+            ->assertJsonPath('user.must_change_password', false);
+
+        $unlockedEmpToken = $empPwRes->json('token');
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($unlockedEmpToken)->getJson('/api/admin/dashboard')->assertStatus(200);
+        $this->withToken($unlockedEmpToken)->getJson('/api/admin/bookings')->assertStatus(200);
+        // Admin-only routes remain 403 for employees
+        $this->withToken($unlockedEmpToken)->getJson('/api/admin/employees')->assertStatus(403);
+        $this->withToken($unlockedEmpToken)->getJson('/api/admin/reports/income')->assertStatus(403);
+    }
+
+    public function test_completed_booking_returned_early_does_not_block_future_bookings_once_vehicle_is_available(): void
+    {
+        Mail::fake();
+
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 25, 12, 0, 0));
+
+        $admin = User::factory()->admin()->create(['email' => 'early-return-admin@carrental.com']);
+        $category = VehicleCategory::factory()->create(['name' => 'Hatchback']);
+        $vehicle = Vehicle::factory()->create([
+            'category_id' => $category->id,
+            'plate_number' => 'HAT-4001',
+            'daily_rate' => 1400,
+            'status' => 'available',
+        ]);
+
+        // Booking 1: Dec 25 2:00 PM -> Dec 27 7:00 AM
+        $firstBooking = $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'First Customer',
+            'address' => 'Malalag',
+            'contact_number' => '09999999999',
+            'email' => 'first@gmail.com',
+            'pickup_date' => '2026-12-25 14:00:00',
+            'return_date' => '2026-12-27 07:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/bookings/' . $firstBooking->json('id') . '/confirm')->assertStatus(200);
+        $this->postJson('/api/admin/payments', [
+            'booking_id' => $firstBooking->json('id'),
+            'amount' => 2300,
+            'type' => 'rental',
+            'method' => 'cash',
+        ])->assertStatus(201);
+
+        $release = $this->postJson('/api/admin/rentals/release', [
+            'booking_id' => $firstBooking->json('id'),
+            'date_out' => '2026-12-25 12:06:00',
+            'odometer_out' => 0,
+        ])->assertStatus(201);
+
+        // Returned early on Dec 25 12:07 PM -> booking becomes completed & vehicle enters maintenance
+        $this->postJson('/api/admin/rentals/' . $release->json('id') . '/return', [
+            'date_in' => '2026-12-25 12:07:00',
+            'odometer_in' => 0,
+        ])->assertStatus(200);
+
+        // Admin clears maintenance -> vehicle is Available again
+        $maint = \App\Models\Maintenance::where('vehicle_id', $vehicle->id)->where('status', 'ongoing')->firstOrFail();
+        $this->putJson("/api/admin/maintenance/{$maint->id}", [
+            'description' => $maint->description,
+            'cost' => 0,
+            'date_started' => '2026-12-25 12:07:00',
+            'status' => 'done',
+        ])->assertStatus(200);
+
+        // Next customer books Dec 26 9:00 AM -> Dec 27 9:00 AM: must succeed!
+        $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Second Customer',
+            'address' => 'Malalag',
+            'contact_number' => '09999999999',
+            'email' => 'second@gmail.com',
+            'pickup_date' => '2026-12-26 09:00:00',
+            'return_date' => '2026-12-27 09:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+    }
+
+    public function test_cancellation_refund_policy_tiers_and_admin_refund_management(): void
+    {
+        Mail::fake();
+
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 25, 10, 0, 0));
+
+        $admin = User::factory()->admin()->create(['email' => 'refund-admin@carrental.com']);
+        $employee = User::factory()->employee()->create(['email' => 'refund-emp@carrental.com']);
+        $category = VehicleCategory::factory()->create(['name' => 'Sedan']);
+
+        // Tier 1: Confirmed booking cancelled >= 48 hours before pickup -> 100% refundable (pending admin approval)
+        $car1 = Vehicle::factory()->create(['category_id' => $category->id, 'daily_rate' => 2000, 'status' => 'available']);
+        $b1 = $this->postJson('/api/bookings', [
+            'vehicle_id' => $car1->id,
+            'name' => 'Early Canceller',
+            'address' => 'Davao',
+            'contact_number' => '09171111111',
+            'email' => 'early@gmail.com',
+            'pickup_date' => '2026-12-28 10:00:00', // 72 hrs ahead
+            'return_date' => '2026-12-29 10:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 1000,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/bookings/' . $b1->json('id') . '/confirm')->assertStatus(200);
+
+        $cancel1 = $this->postJson('/api/bookings/cancel', [
+            'reference_code' => $b1->json('reference_code'),
+            'email' => 'early@gmail.com',
+            'cancellation_reason' => 'Trip moved',
+        ])->assertStatus(200)
+            ->assertJsonPath('latest_refund_request.status', 'pending')
+            ->assertJsonPath('latest_refund_request.refund_percentage', 100)
+            ->assertJsonPath('latest_refund_request.refundable_amount', '1000.00');
+
+        $refund1Id = $cancel1->json('latest_refund_request.id');
+
+        // Employee cannot access Refund Management (403)
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($employee);
+        $this->getJson('/api/admin/refunds')->assertStatus(403);
+        $this->postJson("/api/admin/refunds/{$refund1Id}/approve")->assertStatus(403);
+
+        // Admin approves refund #1 -> creates negative refund payment and notifies customer via email
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($admin);
+
+        $this->postJson("/api/admin/refunds/{$refund1Id}/approve", [
+            'payment_method' => 'gcash',
+            'admin_notes' => 'Refund sent to customer GCash.',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'approved')
+            ->assertJsonPath('refundable_amount', '1000.00');
+
+        $this->assertDatabaseHas('payments', [
+            'booking_id' => $b1->json('id'),
+            'type' => 'refund',
+            'amount' => '-1000.00',
+            'method' => 'gcash',
+        ]);
+
+        Mail::assertSent(RefundStatusUpdated::class, fn (RefundStatusUpdated $m) => $m->refundRequest->id === $refund1Id);
+
+        // Tier 2: Confirmed booking cancelled 24–48 hrs before pickup -> 50% partial refund; admin rejects it
+        $car2 = Vehicle::factory()->create(['category_id' => $category->id, 'daily_rate' => 2000, 'status' => 'available']);
+        $b2 = $this->postJson('/api/bookings', [
+            'vehicle_id' => $car2->id,
+            'name' => 'Mid Canceller',
+            'address' => 'Davao',
+            'contact_number' => '09172222222',
+            'email' => 'mid@gmail.com',
+            'pickup_date' => '2026-12-26 22:00:00', // 36 hrs ahead
+            'return_date' => '2026-12-27 22:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 1000,
+            'downpayment_method' => 'cash',
+        ])->assertStatus(201);
+
+        $this->postJson('/api/admin/bookings/' . $b2->json('id') . '/confirm')->assertStatus(200);
+
+        $cancel2 = $this->postJson('/api/bookings/cancel', [
+            'reference_code' => $b2->json('reference_code'),
+            'email' => 'mid@gmail.com',
+            'cancellation_reason' => 'Changed mind',
+        ])->assertStatus(200)
+            ->assertJsonPath('latest_refund_request.status', 'pending')
+            ->assertJsonPath('latest_refund_request.refund_percentage', 50)
+            ->assertJsonPath('latest_refund_request.refundable_amount', '500.00');
+
+        $refund2Id = $cancel2->json('latest_refund_request.id');
+
+        $this->postJson("/api/admin/refunds/{$refund2Id}/reject", [
+            'admin_notes' => 'Disputed special promo booking.',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'rejected');
+
+        $this->assertDatabaseMissing('payments', [
+            'booking_id' => $b2->json('id'),
+            'type' => 'refund',
+        ]);
+
+        // Tier 3: Confirmed booking cancelled < 24 hrs before pickup -> 0% non-refundable
+        $car3 = Vehicle::factory()->create(['category_id' => $category->id, 'daily_rate' => 2000, 'status' => 'available']);
+        $b3 = $this->postJson('/api/bookings', [
+            'vehicle_id' => $car3->id,
+            'name' => 'Late Canceller',
+            'address' => 'Davao',
+            'contact_number' => '09173333333',
+            'email' => 'late@gmail.com',
+            'pickup_date' => '2026-12-25 20:00:00', // 10 hrs ahead
+            'return_date' => '2026-12-26 20:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        $this->postJson('/api/admin/bookings/' . $b3->json('id') . '/confirm')->assertStatus(200);
+
+        $this->postJson('/api/bookings/cancel', [
+            'reference_code' => $b3->json('reference_code'),
+            'email' => 'late@gmail.com',
+        ])->assertStatus(200)
+            ->assertJsonPath('latest_refund_request.status', 'non_refundable')
+            ->assertJsonPath('latest_refund_request.refund_percentage', 0)
+            ->assertJsonPath('latest_refund_request.refundable_amount', '0.00');
+
+        // Summary endpoint lists all 3 refund requests cleanly
+        $this->getJson('/api/admin/refunds')
+            ->assertStatus(200)
+            ->assertJsonPath('summary.approved', 1)
+            ->assertJsonPath('summary.rejected', 1)
+            ->assertJsonPath('summary.non_refundable', 1)
+            ->assertJsonPath('summary.total_refunded', 1000);
     }
 }
