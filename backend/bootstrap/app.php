@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureAdmin;
+use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureStaffPortal;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
@@ -20,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'admin' => EnsureAdmin::class,
             'staff_portal' => EnsureStaffPortal::class,
+            'password_changed' => EnsurePasswordChanged::class,
         ]);
         $middleware->redirectGuestsTo(fn ($request) => $request->is('api/*') ? null : '/');
     })

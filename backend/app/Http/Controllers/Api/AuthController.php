@@ -135,18 +135,25 @@ class AuthController extends Controller
             ], 422);
         }
 
+        $wasFirstLoginChange = (bool) $user->must_change_password;
+
         $user->update([
             'password' => Hash::make($validated['password']),
+            'must_change_password' => false,
         ]);
 
         // Revoke all previous sessions and issue a fresh token for the active session
         $user->tokens()->delete();
         $newToken = $user->createToken('admin-token')->plainTextToken;
 
+        $roleLabel = ucfirst($user->role);
+
         SecurityLogger::log(
             $request,
             'password_changed',
-            'Admin password updated and previous sessions revoked.',
+            $wasFirstLoginChange
+                ? "{$roleLabel} completed mandatory first-login password change ({$user->email})."
+                : "{$roleLabel} password updated and previous sessions revoked ({$user->email}).",
             'info',
             $user
         );
@@ -154,6 +161,7 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Password updated successfully.',
             'token' => $newToken,
+            'user' => $user->fresh(),
         ]);
     }
 }
