@@ -311,12 +311,17 @@
 
                     <div class="d-flex justify-space-between align-baseline">
                         <span class="text-subtitle-1 font-weight-bold" style="color: #101D32;">
-                            Balance on Pickup
+                            Balance Due Before Release
                         </span>
                         <span class="font-display text-h4 font-weight-bold" style="color: #101D32;">
                             PHP {{ formatMoney(remainingBalance) }}
                         </span>
                     </div>
+
+                    <v-alert type="info" variant="tonal" density="compact" rounded="lg" class="mt-4 mb-0 text-caption">
+                        <div><strong>Full Payment Policy:</strong> Full rental amount must be verified before vehicle release.</div>
+                        <div class="mt-1"><strong>Cancellation Policy:</strong> 100% refund if pending or 48+ hrs before pickup &bull; 50% if 24–48 hrs &bull; Non-refundable if &lt; 24 hrs (subject to Admin review).</div>
+                    </v-alert>
                 </v-card>
             </v-col>
         </v-row>

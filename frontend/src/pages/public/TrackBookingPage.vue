@@ -96,17 +96,39 @@
             </v-alert>
 
             <v-alert
-                v-if="booking.status === 'cancelled' && (booking.cancellation_reason || refundPayment)"
-                type="error"
+                v-if="booking.status === 'cancelled' && (booking.cancellation_reason || refundPayment || latestRefundRequest)"
+                :type="latestRefundRequest?.status === 'approved' ? 'success' : (latestRefundRequest?.status === 'pending' ? 'warning' : 'error')"
                 variant="tonal"
                 border="start"
                 class="mb-5"
             >
-                <div v-if="booking.cancellation_reason">
+                <div v-if="booking.cancellation_reason" class="mb-2">
                     <strong>Reason for Cancellation:</strong> {{ booking.cancellation_reason }}
                 </div>
-                <div v-if="refundPayment" class="mt-1">
-                    <strong>Simulated Refund Issued:</strong>
+                <template v-if="latestRefundRequest">
+                    <div>
+                        <strong>Refund Status:</strong>
+                        <span class="text-uppercase font-weight-bold ml-1">
+                            {{ latestRefundRequest.status.replace('_', ' ') }}
+                        </span>
+                        &bull; {{ latestRefundRequest.policy_tier }}
+                    </div>
+                    <div class="mt-1">
+                        <strong>Deposit Paid:</strong> PHP {{ formatMoney(latestRefundRequest.amount_paid) }} &bull;
+                        <strong>Refundable Amount:</strong> PHP {{ formatMoney(latestRefundRequest.refundable_amount) }}
+                        <span v-if="latestRefundRequest.payment?.receipt_number">
+                            &bull; Ref: <code>{{ latestRefundRequest.payment.receipt_number }}</code>
+                        </span>
+                    </div>
+                    <div v-if="latestRefundRequest.status === 'pending'" class="mt-1 text-caption">
+                        Your refund request is awaiting Administrator review. You will receive a Gmail notification once processed.
+                    </div>
+                    <div v-if="latestRefundRequest.admin_notes" class="mt-1 text-caption">
+                        <strong>Admin Notes:</strong> {{ latestRefundRequest.admin_notes }}
+                    </div>
+                </template>
+                <div v-else-if="refundPayment" class="mt-1">
+                    <strong>Refund Issued:</strong>
                     PHP {{ formatMoney(Math.abs(Number(refundPayment.amount))) }} via {{ refundPayment.method.toUpperCase() }}
                     ({{ refundPayment.receipt_number }})
                 </div>
@@ -153,18 +175,60 @@
                         <div class="text-body-2 font-weight-medium mt-1">{{ formatDateTime(booking.return_date) }}</div>
                     </v-col>
                     <v-col cols="12" sm="4">
-                        <div class="text-caption text-uppercase font-weight-bold" style="color: #C6A15B;">Total Amount</div>
+                        <div class="text-caption text-uppercase font-weight-bold" style="color: #C6A15B;">Total Rental Cost</div>
                         <div class="font-display text-h5 font-weight-bold mt-1" style="color: #C6A15B;">
                             PHP {{ formatMoney(booking.total_amount) }}
                         </div>
                         <div class="text-caption" style="color: rgba(255,255,255,0.75);">
                             {{ booking.total_days }} day(s) &times; PHP {{ formatMoney(booking.daily_rate) }}
                         </div>
-                        <div v-if="totalPaid > 0" class="text-caption mt-1" style="color: #A7F3D0;">
-                            Paid: PHP {{ formatMoney(totalPaid) }} &bull; Balance: PHP {{ formatMoney(remainingBalance) }}
+                        <div class="text-caption mt-1" style="color: #A7F3D0;">
+                            Paid: PHP {{ formatMoney(totalPaid) }} &bull;
+                            Balance: PHP {{ formatMoney(remainingBalance) }}
                         </div>
                     </v-col>
                 </v-row>
+            </v-card>
+
+            <!-- Payment Transparency & Transaction History -->
+            <v-card variant="outlined" rounded="lg" class="pa-4 mb-5" style="border-color: #E6E4DD;">
+                <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
+                    <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.1em;">
+                        Payment Summary &amp; Transaction History
+                    </div>
+                    <v-chip
+                        v-if="booking.status !== 'cancelled'"
+                        size="x-small"
+                        :color="remainingBalance <= 0 ? 'success' : 'warning'"
+                        variant="tonal"
+                        class="font-weight-bold"
+                    >
+                        {{ remainingBalance <= 0 ? 'Fully Paid — Ready for Release' : `PHP ${formatMoney(remainingBalance)} Due Before Release` }}
+                    </v-chip>
+                </div>
+
+                <v-table v-if="booking.payments?.length" density="compact">
+                    <thead>
+                        <tr>
+                            <th>Receipt #</th>
+                            <th>Type</th>
+                            <th>Method</th>
+                            <th>Date</th>
+                            <th class="text-right">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="tx in booking.payments" :key="tx.id">
+                            <td class="font-weight-medium">{{ tx.receipt_number }}</td>
+                            <td class="text-capitalize">{{ tx.type }}</td>
+                            <td class="text-uppercase">{{ tx.method }}</td>
+                            <td>{{ formatDateTime(tx.paid_at) }}</td>
+                            <td class="text-right font-weight-bold" :style="{ color: Number(tx.amount) < 0 ? '#B83B3B' : '#101D32' }">
+                                PHP {{ formatMoney(tx.amount) }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </v-table>
             </v-card>
 
             <div class="d-flex flex-wrap justify-space-between align-center ga-3">
@@ -311,9 +375,37 @@
                         <strong>{{ booking?.vehicle?.brand }} {{ booking?.vehicle?.model }}</strong>?
                     </p>
 
-                    <v-alert v-if="totalPaid > 0" type="info" variant="tonal" density="compact" class="mb-4">
-                        Your paid deposit of <strong>PHP {{ formatMoney(totalPaid) }}</strong> will automatically receive a simulated refund record and cancellation confirmation email.
-                    </v-alert>
+                    <v-card
+                        v-if="totalPaid > 0 && booking?.refund_policy_preview"
+                        variant="outlined"
+                        rounded="lg"
+                        class="pa-4 mb-4"
+                        style="border-color: #C6A15B; background-color: #FAF9F6;"
+                    >
+                        <div class="text-caption font-weight-bold text-uppercase mb-2" style="color: #C6A15B; letter-spacing: 0.08em;">
+                            Cancellation &amp; Refund Policy Estimate
+                        </div>
+                        <div class="d-flex justify-space-between text-body-2 mb-1">
+                            <span style="color: #777777;">Deposit / Amount Paid</span>
+                            <strong>PHP {{ formatMoney(booking.refund_policy_preview.amount_paid) }}</strong>
+                        </div>
+                        <div class="d-flex justify-space-between text-body-2 mb-1">
+                            <span style="color: #777777;">Applicable Policy</span>
+                            <strong class="text-right">{{ booking.refund_policy_preview.refund_percentage }}%</strong>
+                        </div>
+                        <div class="d-flex justify-space-between text-body-2 mb-2">
+                            <span style="color: #777777;">Estimated Refundable Amount</span>
+                            <strong :style="{ color: booking.refund_policy_preview.is_refundable ? '#2E7D5B' : '#B83B3B' }">
+                                PHP {{ formatMoney(booking.refund_policy_preview.refundable_amount) }}
+                            </strong>
+                        </div>
+                        <div class="text-caption" style="color: #555555;">
+                            {{ booking.refund_policy_preview.policy_tier }}.
+                            <template v-if="booking.refund_policy_preview.is_refundable">
+                                A refund request will be submitted for Administrator review and approval.
+                            </template>
+                        </div>
+                    </v-card>
 
                     <v-textarea
                         v-model="cancelReason"
@@ -424,6 +516,8 @@ const refundPayment = computed(() =>
     (booking.value?.payments || []).find((p) => p.type === 'refund') || null
 );
 
+const latestRefundRequest = computed(() => booking.value?.latest_refund_request || null);
+
 const remainingBalance = computed(() =>
     Math.max(0, Number(booking.value?.total_amount || 0) - totalPaid.value)
 );
@@ -529,7 +623,14 @@ async function submitCancel() {
         });
         booking.value = data;
         cancelDialog.value = false;
-        actionNotice.value = 'Your booking has been cancelled and a simulated refund record has been issued.';
+        const req = data.latest_refund_request;
+        if (req?.status === 'pending') {
+            actionNotice.value = `Your booking has been cancelled. A refund request for PHP ${formatMoney(req.refundable_amount)} (${req.refund_percentage}%) has been submitted for Admin approval.`;
+        } else if (req?.status === 'non_refundable') {
+            actionNotice.value = 'Your booking has been cancelled. Per the cancellation policy (< 24 hours before pickup), the deposit is non-refundable.';
+        } else {
+            actionNotice.value = 'Your booking has been cancelled and a confirmation email has been sent.';
+        }
     } catch (error) {
         cancelError.value = error.response?.data?.message || 'Unable to cancel this booking.';
     } finally {
