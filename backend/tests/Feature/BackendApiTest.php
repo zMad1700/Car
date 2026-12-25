@@ -786,4 +786,166 @@ class BackendApiTest extends TestCase
             'status' => 'failed',
         ]);
     }
+
+    public function test_post_rental_maintenance_and_admin_scheduled_availability_lifecycle(): void
+    {
+        Mail::fake();
+
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 25, 11, 0, 0));
+
+        $admin = User::factory()->admin()->create(['email' => 'sched-admin@carrental.com']);
+        $employee = User::factory()->employee()->create(['email' => 'sched-emp@carrental.com']);
+        $category = VehicleCategory::factory()->create(['name' => 'Van']);
+        $vehicle = Vehicle::factory()->create([
+            'category_id' => $category->id,
+            'plate_number' => 'VAN-2930',
+            'daily_rate' => 4500,
+            'status' => 'available',
+        ]);
+
+        // 1. Customer books Dec 27 3:00 PM -> Dec 29 3:00 PM
+        $bookingRes = $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Test Driver',
+            'address' => 'Davao City',
+            'contact_number' => '09171234567',
+            'email' => 'driver@gmail.com',
+            'pickup_date' => '2026-12-27 15:00:00',
+            'return_date' => '2026-12-29 15:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        $bookingId = $bookingRes->json('id');
+
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/bookings/{$bookingId}/confirm")->assertStatus(200);
+
+        $releaseRes = $this->postJson('/api/admin/rentals/release', [
+            'booking_id' => $bookingId,
+            'date_out' => '2026-12-27 15:00:00',
+            'odometer_out' => 10000,
+        ])->assertStatus(201);
+
+        $rentalId = $releaseRes->json('id');
+
+        // 2. Customer returns vehicle on Dec 29 at 3:00 PM; admin sets next available to Dec 30 at 3:00 PM
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 29, 15, 0, 0));
+
+        $this->postJson("/api/admin/rentals/{$rentalId}/return", [
+            'date_in' => '2026-12-29 15:00:00',
+            'odometer_in' => 10250,
+            'remarks' => 'Post-rental cleaning & brake inspection',
+            'scheduled_available_at' => '2026-12-30 15:00:00',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'returned');
+
+        // Vehicle must be in Maintenance (NOT immediately available)
+        $this->assertDatabaseHas('vehicles', [
+            'id' => $vehicle->id,
+            'status' => 'maintenance',
+        ]);
+
+        $maint = \App\Models\Maintenance::where('vehicle_id', $vehicle->id)
+            ->where('status', 'ongoing')
+            ->firstOrFail();
+
+        $this->assertSame('2026-12-29 15:00:00', $maint->date_started->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-30 15:00:00', $maint->scheduled_available_at->format('Y-m-d H:i:s'));
+
+        // Employee cannot override availability schedule or mark vehicle available
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($employee);
+        $this->putJson("/api/admin/maintenance/{$maint->id}", [
+            'description' => $maint->description,
+            'cost' => 0,
+            'date_started' => '2026-12-29 15:00:00',
+            'status' => 'done',
+        ])->assertStatus(403);
+
+        // 3. Before Dec 30 3:00 PM, customers CANNOT book the vehicle
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 30, 14, 59, 0));
+
+        $this->getJson("/api/vehicles/{$vehicle->id}/availability")
+            ->assertStatus(200)
+            ->assertJsonPath('maintenance_blocked', true)
+            ->assertJsonPath('vehicle.status', 'maintenance');
+
+        $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Early Customer',
+            'address' => 'Cebu City',
+            'contact_number' => '09170001111',
+            'email' => 'early@gmail.com',
+            'pickup_date' => '2026-12-31 09:00:00',
+            'return_date' => '2027-01-01 09:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(422);
+
+        // 4. Once Dec 30 3:00 PM arrives, status automatically changes to Available and bookings succeed
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 30, 15, 0, 0));
+
+        $this->getJson("/api/vehicles/{$vehicle->id}/availability")
+            ->assertStatus(200)
+            ->assertJsonPath('maintenance_blocked', false)
+            ->assertJsonPath('vehicle.status', 'available');
+
+        $this->assertDatabaseHas('vehicles', [
+            'id' => $vehicle->id,
+            'status' => 'available',
+        ]);
+        $this->assertDatabaseHas('maintenance', [
+            'id' => $maint->id,
+            'status' => 'done',
+        ]);
+
+        $this->postJson('/api/bookings', [
+            'vehicle_id' => $vehicle->id,
+            'name' => 'Next Customer',
+            'address' => 'Cebu City',
+            'contact_number' => '09170002222',
+            'email' => 'next@gmail.com',
+            'pickup_date' => '2026-12-31 09:00:00',
+            'return_date' => '2027-01-01 09:00:00',
+            'terms_accepted' => true,
+            'downpayment_amount' => 500,
+            'downpayment_method' => 'gcash',
+        ])->assertStatus(201);
+
+        // 5. Manual maintenance (no scheduled_available_at) NEVER auto-releases even days later
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs($admin);
+
+        $manualMaintRes = $this->postJson('/api/admin/maintenance', [
+            'vehicle_id' => $vehicle->id,
+            'description' => 'Indefinite engine overhaul',
+            'cost' => 5000,
+            'date_started' => '2026-12-30 16:00:00',
+            'status' => 'ongoing',
+        ])->assertStatus(201);
+
+        $this->travelTo(\Carbon\Carbon::create(2027, 1, 5, 12, 0, 0));
+
+        $this->getJson("/api/vehicles/{$vehicle->id}/availability")
+            ->assertStatus(200)
+            ->assertJsonPath('maintenance_blocked', true)
+            ->assertJsonPath('vehicle.status', 'maintenance');
+
+        // Admin manually sets it Available
+        $this->putJson('/api/admin/maintenance/' . $manualMaintRes->json('id'), [
+            'description' => 'Indefinite engine overhaul',
+            'cost' => 5000,
+            'date_started' => '2026-12-30 16:00:00',
+            'status' => 'done',
+        ])->assertStatus(200)
+            ->assertJsonPath('status', 'done');
+
+        $this->assertDatabaseHas('vehicles', [
+            'id' => $vehicle->id,
+            'status' => 'available',
+        ]);
+    }
 }
