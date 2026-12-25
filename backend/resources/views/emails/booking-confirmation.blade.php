@@ -14,14 +14,28 @@ We regret to inform you that your booking has been **cancelled**.
 @endif
 @php
     $refundPayment = $booking->payments->where('type', 'refund')->sortByDesc('id')->first();
+    $refundRequest = $booking->latestRefundRequest ?? $booking->refundRequests()->latest('id')->first();
 @endphp
 @if ($refundPayment)
 
-### Refund Issued (Simulated)
+### Refund Issued
 <x-mail::panel>
 **Refund Amount:** PHP {{ number_format(abs((float) $refundPayment->amount), 2) }}  
 **Refund Method:** {{ strtoupper($refundPayment->method) }}  
 **Refund Reference:** `{{ $refundPayment->receipt_number }}`
+</x-mail::panel>
+@elseif ($refundRequest)
+
+### Refund Request Summary
+<x-mail::panel>
+**Refund Status:** {{ strtoupper(str_replace('_', ' ', $refundRequest->status)) }}  
+**Policy Applied:** {{ $refundRequest->policy_tier }}  
+**Amount Paid:** PHP {{ number_format((float) $refundRequest->amount_paid, 2) }}  
+**Calculated Refundable Amount:** PHP {{ number_format((float) $refundRequest->refundable_amount, 2) }}
+@if ($refundRequest->status === 'pending')
+
+Our administrator will review your refund request and notify you by email once approved.
+@endif
 </x-mail::panel>
 @endif
 @else

@@ -44,7 +44,7 @@ class RentalController extends Controller
             'pickup_inspection_photo' => ['nullable', 'image', 'max:5120'],
         ]);
 
-        $booking = Booking::with(['vehicle', 'rental'])->findOrFail($validated['booking_id']);
+        $booking = Booking::with(['vehicle', 'rental', 'payments'])->findOrFail($validated['booking_id']);
 
         if ($booking->rental) {
             return response()->json([
@@ -61,6 +61,23 @@ class RentalController extends Controller
         if ($booking->vehicle->status === 'maintenance') {
             return response()->json([
                 'message' => 'Cannot release a vehicle currently under maintenance.',
+            ], 422);
+        }
+
+        $grossPaid = round((float) $booking->payments->where('type', '!=', 'refund')->sum('amount'), 2);
+        $refunded = round(abs((float) $booking->payments->where('type', 'refund')->sum('amount')), 2);
+        $netPaid = round(max(0, $grossPaid - $refunded), 2);
+        $totalRequired = round((float) $booking->total_amount, 2);
+        $remainingBalance = round(max(0, $totalRequired - $netPaid), 2);
+
+        if ($remainingBalance > 0) {
+            return response()->json([
+                'message' => 'Cannot release vehicle: full rental payment is required before release. Paid PHP '
+                    . number_format($netPaid, 2) . ' of PHP ' . number_format($totalRequired, 2)
+                    . ' (Remaining balance: PHP ' . number_format($remainingBalance, 2) . ').',
+                'total_amount' => $totalRequired,
+                'total_paid' => $netPaid,
+                'remaining_balance' => $remainingBalance,
             ], 422);
         }
 

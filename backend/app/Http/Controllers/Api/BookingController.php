@@ -7,9 +7,11 @@ use App\Mail\BookingConfirmation;
 use App\Models\Booking;
 use App\Models\Customer;
 use App\Models\Payment;
+use App\Models\RefundRequest;
 use App\Models\Vehicle;
 use App\Support\BookingMailer;
 use App\Support\MaintenanceScheduler;
+use App\Support\RefundPolicy;
 use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +24,7 @@ class BookingController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = Booking::with(['customer', 'vehicle.category', 'rental', 'payments']);
+        $query = Booking::with(['customer', 'vehicle.category', 'rental', 'payments', 'latestRefundRequest.payment']);
 
         if ($request->filled('status')) {
             $query->where('status', $request->string('status'));
@@ -156,7 +158,7 @@ class BookingController extends Controller
 
     public function show(Booking $booking): JsonResponse
     {
-        $booking->load(['customer', 'vehicle.category', 'rental.releasedBy', 'payments', 'emailLogs']);
+        $booking->load(['customer', 'vehicle.category', 'rental.releasedBy', 'payments', 'emailLogs', 'latestRefundRequest.payment']);
 
         return response()->json($booking);
     }
@@ -198,6 +200,7 @@ class BookingController extends Controller
         }
 
         $booking->setAttribute('receipt_token', $this->generateReceiptToken($booking));
+        $booking->setAttribute('refund_policy_preview', RefundPolicy::evaluate($booking));
 
         return response()->json($booking);
     }
@@ -226,9 +229,12 @@ class BookingController extends Controller
             ? 'Cancelled by customer: ' . trim($validated['cancellation_reason'])
             : 'Cancelled by customer via Track Booking.';
 
-        $this->executeCancellation($booking, $reason, true, null);
+        // Evaluate cancellation refund policy before flipping status to cancelled
+        $policy = RefundPolicy::evaluate($booking);
 
-        $booking->load(['customer', 'vehicle.category', 'rental', 'payments']);
+        $this->executeCancellation($booking, $reason, false, null, $policy, null);
+
+        $booking->load(['customer', 'vehicle.category', 'rental', 'payments', 'latestRefundRequest.payment']);
         $booking->setAttribute('receipt_token', $this->generateReceiptToken($booking));
 
         $this->sendBookingEmail(
@@ -239,11 +245,16 @@ class BookingController extends Controller
         SecurityLogger::log(
             $request,
             'booking_cancelled_by_customer',
-            "Customer cancelled booking {$booking->reference_code}.",
+            "Customer cancelled booking {$booking->reference_code} (Refund policy: {$policy['policy_tier']}).",
             'warning',
             null,
             $booking->customer?->email,
-            ['booking_id' => $booking->id, 'cancellation_reason' => $booking->cancellation_reason]
+            [
+                'booking_id' => $booking->id,
+                'cancellation_reason' => $booking->cancellation_reason,
+                'refundable_amount' => $policy['refundable_amount'],
+                'refund_percentage' => $policy['refund_percentage'],
+            ]
         );
 
         return response()->json($booking);
@@ -384,14 +395,18 @@ class BookingController extends Controller
             ? trim($validated['cancellation_reason'])
             : null;
 
+        $policy = RefundPolicy::evaluate($booking);
+
         $this->executeCancellation(
             $booking,
             $reason,
             ! empty($validated['issue_refund']),
-            $validated['refund_method'] ?? null
+            $validated['refund_method'] ?? null,
+            $policy,
+            $request->user()?->id
         );
 
-        $booking->load(['customer', 'vehicle.category', 'payments']);
+        $booking->load(['customer', 'vehicle.category', 'payments', 'latestRefundRequest.payment']);
 
         $this->sendBookingEmail(
             $booking,
@@ -417,7 +432,7 @@ class BookingController extends Controller
 
     private function findVerifiedBooking(string $referenceCode, string $email): ?Booking
     {
-        return Booking::with(['customer', 'vehicle.category', 'rental', 'payments'])
+        return Booking::with(['customer', 'vehicle.category', 'rental', 'payments', 'latestRefundRequest.payment'])
             ->where('reference_code', strtoupper(trim($referenceCode)))
             ->whereHas('customer', function ($query) use ($email) {
                 $query->whereRaw('LOWER(email) = ?', [strtolower(trim($email))]);
@@ -441,26 +456,60 @@ class BookingController extends Controller
     private function executeCancellation(
         Booking $booking,
         ?string $reason,
-        bool $issueRefund,
-        ?string $refundMethod
+        bool $issueImmediateRefund,
+        ?string $refundMethod,
+        ?array $policy = null,
+        ?int $reviewerId = null
     ): void {
-        DB::transaction(function () use ($booking, $reason, $issueRefund, $refundMethod) {
+        $evaluated = $policy ?? RefundPolicy::evaluate($booking);
+
+        DB::transaction(function () use ($booking, $reason, $issueImmediateRefund, $refundMethod, $evaluated, $reviewerId) {
             $booking->update([
                 'status' => 'cancelled',
                 'cancellation_reason' => $reason,
             ]);
 
-            if ($issueRefund) {
-                $netPaid = round((float) $booking->payments()->sum('amount'), 2);
-                if ($netPaid > 0) {
-                    $defaultMethod = $booking->payments()->latest('id')->value('method') ?? 'cash';
-                    Payment::create([
+            $netPaid = round((float) ($evaluated['amount_paid'] ?? 0), 2);
+            $defaultMethod = $refundMethod
+                ?? ($booking->payments()->where('type', '!=', 'refund')->latest('id')->value('method') ?? 'gcash');
+
+            if ($netPaid > 0) {
+                if ($issueImmediateRefund) {
+                    $refundPayment = Payment::create([
                         'booking_id' => $booking->id,
                         'amount' => -$netPaid,
                         'type' => 'refund',
-                        'method' => $refundMethod ?? $defaultMethod,
+                        'method' => $defaultMethod,
                         'receipt_number' => $this->generatePaymentReceiptNumber('RFD'),
                         'paid_at' => now(),
+                    ]);
+
+                    RefundRequest::create([
+                        'booking_id' => $booking->id,
+                        'payment_id' => $refundPayment->id,
+                        'amount_paid' => $netPaid,
+                        'refundable_amount' => $netPaid,
+                        'refund_percentage' => 100,
+                        'policy_tier' => 'Admin Approved Full Refund (100%)',
+                        'payment_method' => $defaultMethod,
+                        'status' => 'approved',
+                        'customer_reason' => $reason,
+                        'admin_notes' => 'Refund approved upon cancellation.',
+                        'reviewed_by' => $reviewerId,
+                        'reviewed_at' => now(),
+                        'refunded_at' => now(),
+                    ]);
+                } else {
+                    $refundableAmount = round((float) ($evaluated['refundable_amount'] ?? 0), 2);
+                    RefundRequest::create([
+                        'booking_id' => $booking->id,
+                        'amount_paid' => $netPaid,
+                        'refundable_amount' => $refundableAmount,
+                        'refund_percentage' => (int) ($evaluated['refund_percentage'] ?? 0),
+                        'policy_tier' => (string) ($evaluated['policy_tier'] ?? 'Standard Policy'),
+                        'payment_method' => $defaultMethod,
+                        'status' => $refundableAmount > 0 ? 'pending' : 'non_refundable',
+                        'customer_reason' => $reason,
                     ]);
                 }
             }
