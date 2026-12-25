@@ -36,13 +36,52 @@ body,
     border: 1px solid var(--luxury-border) !important;
     border-radius: 14px !important;
     box-shadow: 0 6px 24px rgba(16, 29, 50, 0.04) !important;
-    transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease !important;
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s ease, border-color 0.26s ease !important;
 }
 
 .luxury-card-hover:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 14px 32px rgba(16, 29, 50, 0.09) !important;
-    border-color: rgba(198, 161, 91, 0.55) !important;
+    transform: translateY(-4px);
+    box-shadow: 0 16px 36px rgba(16, 29, 50, 0.1) !important;
+    border-color: rgba(198, 161, 91, 0.65) !important;
+}
+
+.luxury-img-zoom .v-img__img {
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.luxury-card-hover:hover .luxury-img-zoom .v-img__img {
+    transform: scale(1.045);
+}
+
+.luxury-cta-btn {
+    transition: transform 0.22s ease, box-shadow 0.22s ease !important;
+}
+
+.luxury-cta-btn:hover {
+    transform: translateY(-1px);
+}
+
+.luxury-cta-btn .v-btn__append,
+.luxury-cta-btn .v-btn__prepend {
+    transition: transform 0.22s ease;
+}
+
+.luxury-cta-btn:hover .v-btn__append {
+    transform: translateX(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .luxury-card,
+    .luxury-card-hover:hover,
+    .luxury-img-zoom .v-img__img,
+    .luxury-card-hover:hover .luxury-img-zoom .v-img__img,
+    .luxury-cta-btn,
+    .luxury-cta-btn:hover,
+    .luxury-cta-btn .v-btn__append,
+    .luxury-cta-btn:hover .v-btn__append {
+        transition: none !important;
+        transform: none !important;
+    }
 }
 
 .gold-divider {

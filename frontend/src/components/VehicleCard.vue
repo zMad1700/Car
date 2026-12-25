@@ -14,6 +14,7 @@
                             :src="exteriorImageUrl"
                             height="215"
                             cover
+                            class="luxury-img-zoom"
                         >
                             <template #placeholder>
                                 <div class="d-flex align-center justify-center fill-height">
@@ -35,6 +36,7 @@
                                 :src="interiorImageUrl"
                                 height="215"
                                 cover
+                                class="luxury-img-zoom"
                             >
                                 <template #placeholder>
                                     <div class="d-flex align-center justify-center fill-height">
