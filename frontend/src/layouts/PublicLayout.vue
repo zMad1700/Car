@@ -33,6 +33,17 @@
                     <v-btn to="/track" variant="text" color="primary" class="text-body-2 font-weight-medium">
                         Track Booking
                     </v-btn>
+                    <v-btn
+                        to="/staff-portal"
+                        variant="outlined"
+                        color="primary"
+                        size="small"
+                        rounded="lg"
+                        prepend-icon="mdi-login-variant"
+                        class="text-body-2 font-weight-semibold ml-1 px-3"
+                    >
+                        Staff Login
+                    </v-btn>
                 </div>
 
                 <!-- Mobile Menu Toggle -->
@@ -84,6 +95,15 @@
                     color="primary"
                     @click="mobileDrawer = false"
                 />
+                <v-divider class="my-2" style="border-color: #EFECE6;" />
+                <v-list-item
+                    to="/staff-portal"
+                    prepend-icon="mdi-login-variant"
+                    title="Staff Login"
+                    rounded="lg"
+                    color="primary"
+                    @click="mobileDrawer = false"
+                />
             </v-list>
         </v-navigation-drawer>
 
@@ -102,12 +122,13 @@
 
                 <v-btn
                     to="/staff-portal"
-                    icon="mdi-lock-outline"
                     variant="text"
-                    size="x-small"
-                    style="color: rgba(198, 161, 91, 0.55);"
-                    aria-label="Staff Portal"
-                />
+                    size="small"
+                    prepend-icon="mdi-login-variant"
+                    style="color: rgba(198, 161, 91, 0.85);"
+                >
+                    Staff Portal
+                </v-btn>
             </v-container>
         </v-footer>
     </v-app>
