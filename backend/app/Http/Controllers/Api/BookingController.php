@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\Vehicle;
 use App\Support\BookingMailer;
+use App\Support\MaintenanceScheduler;
 use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -51,6 +52,8 @@ class BookingController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        MaintenanceScheduler::syncExpired();
+
         if ($request->filled('website')) {
             SecurityLogger::log(
                 $request,
@@ -79,13 +82,18 @@ class BookingController extends Controller
             'downpayment_method' => ['required', Rule::in(['cash', 'gcash', 'card'])],
         ]);
 
-        $vehicle = Vehicle::findOrFail($validated['vehicle_id']);
+        $vehicle = Vehicle::with('activeMaintenance')->findOrFail($validated['vehicle_id']);
         $pickupDate = Carbon::parse($validated['pickup_date']);
         $returnDate = Carbon::parse($validated['return_date']);
 
-        if ($vehicle->status === 'maintenance' || $vehicle->maintenances()->where('status', 'ongoing')->exists()) {
+        if ($vehicle->status === 'maintenance' || $vehicle->activeMaintenance !== null) {
+            $scheduledAt = $vehicle->activeMaintenance?->scheduled_available_at;
+            $message = $scheduledAt
+                ? 'This vehicle is currently under maintenance and is scheduled to be available on ' . $scheduledAt->format('M d, Y \a\t g:i A') . '.'
+                : 'This vehicle is currently under maintenance and cannot be booked until the administrator marks it as available.';
+
             return response()->json([
-                'message' => 'This vehicle is currently under maintenance and cannot be booked.',
+                'message' => $message,
             ], 422);
         }
 
@@ -243,6 +251,8 @@ class BookingController extends Controller
 
     public function customerExtend(Request $request): JsonResponse
     {
+        MaintenanceScheduler::syncExpired();
+
         $validated = $request->validate([
             'reference_code' => ['required', 'string'],
             'email' => ['required', 'email'],
@@ -322,6 +332,8 @@ class BookingController extends Controller
 
     public function confirm(Request $request, Booking $booking): JsonResponse
     {
+        MaintenanceScheduler::syncExpired();
+
         if ($booking->status !== 'pending') {
             return response()->json([
                 'message' => 'Only pending bookings can be confirmed.',

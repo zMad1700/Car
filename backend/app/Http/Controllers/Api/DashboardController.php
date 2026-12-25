@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\Rental;
 use App\Models\Vehicle;
+use App\Support\MaintenanceScheduler;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,8 @@ class DashboardController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        MaintenanceScheduler::syncExpired();
+
         $now = now();
         $isAdmin = (bool) $request->user()?->isAdmin();
 

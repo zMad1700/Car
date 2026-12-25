@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Vehicle;
+use App\Support\MaintenanceScheduler;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,8 +17,11 @@ class VehicleController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        MaintenanceScheduler::syncExpired();
+
         $query = Vehicle::with([
             'category',
+            'activeMaintenance',
             'bookings' => function ($q) {
                 $q->whereIn('status', ['pending', 'confirmed'])
                     ->where('return_date', '>=', now())
@@ -76,14 +80,15 @@ class VehicleController extends Controller
         $validated['status'] = $validated['status'] ?? 'available';
 
         $vehicle = Vehicle::create($validated);
-        $vehicle->refresh()->load('category');
+        $vehicle->refresh()->load(['category', 'activeMaintenance']);
 
         return response()->json($vehicle, 201);
     }
 
     public function show(Vehicle $vehicle): JsonResponse
     {
-        $vehicle->load(['category', 'maintenances']);
+        MaintenanceScheduler::syncExpired();
+        $vehicle->refresh()->load(['category', 'maintenances', 'activeMaintenance']);
 
         return response()->json($vehicle);
     }
@@ -93,8 +98,11 @@ class VehicleController extends Controller
      */
     public function availability(Vehicle $vehicle): JsonResponse
     {
-        $maintenanceBlocked = $vehicle->status === 'maintenance'
-            || $vehicle->maintenances()->where('status', 'ongoing')->exists();
+        MaintenanceScheduler::syncExpired();
+        $vehicle->refresh()->load('activeMaintenance');
+
+        $activeMaintenance = $vehicle->activeMaintenance;
+        $maintenanceBlocked = $vehicle->status === 'maintenance' || $activeMaintenance !== null;
 
         $reservedSlots = Booking::where('vehicle_id', $vehicle->id)
             ->where(function ($q) {
@@ -127,9 +135,17 @@ class VehicleController extends Controller
                 'plate_number' => $vehicle->plate_number,
                 'daily_rate' => $vehicle->daily_rate,
                 'status' => $vehicle->status,
+                'next_available_at' => $activeMaintenance?->scheduled_available_at?->toIso8601String(),
             ],
             'buffer_days' => Booking::RETURN_BUFFER_DAYS,
             'maintenance_blocked' => $maintenanceBlocked,
+            'maintenance_available_at' => $activeMaintenance?->scheduled_available_at?->toIso8601String(),
+            'active_maintenance' => $activeMaintenance ? [
+                'id' => $activeMaintenance->id,
+                'description' => $activeMaintenance->description,
+                'date_started' => $activeMaintenance->date_started?->toIso8601String(),
+                'scheduled_available_at' => $activeMaintenance->scheduled_available_at?->toIso8601String(),
+            ] : null,
             'reserved_slots' => $reservedSlots,
         ]);
     }
@@ -152,11 +168,11 @@ class VehicleController extends Controller
                 ->where('status', 'ongoing')
                 ->update([
                     'status' => 'done',
-                    'date_finished' => now()->toDateString(),
+                    'date_finished' => now(),
                 ]);
         }
 
-        $vehicle->load('category');
+        $vehicle->load(['category', 'activeMaintenance']);
 
         return response()->json($vehicle);
     }

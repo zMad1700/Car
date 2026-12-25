@@ -8,6 +8,7 @@ use App\Models\Booking;
 use App\Models\Maintenance;
 use App\Models\Rental;
 use App\Support\BookingMailer;
+use App\Support\MaintenanceScheduler;
 use App\Support\SecurityLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +21,9 @@ class RentalController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = Rental::with(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
+        MaintenanceScheduler::syncExpired();
+
+        $query = Rental::with(['booking.customer', 'booking.vehicle.category', 'booking.vehicle.activeMaintenance', 'releasedBy']);
 
         if ($request->filled('status')) {
             $query->where('status', $request->string('status'));
@@ -31,6 +34,8 @@ class RentalController extends Controller
 
     public function release(Request $request): JsonResponse
     {
+        MaintenanceScheduler::syncExpired();
+
         $validated = $request->validate([
             'booking_id' => ['required', 'exists:bookings,id'],
             'date_out' => ['required', 'date'],
@@ -114,11 +119,23 @@ class RentalController extends Controller
             'odometer_in' => ['required', 'integer', 'min:' . $rental->odometer_out],
             'remarks' => ['nullable', 'string'],
             'return_inspection_photo' => ['nullable', 'image', 'max:5120'],
+            'scheduled_available_at' => ['nullable', 'date', 'after:date_in', 'after:now'],
         ]);
 
         $rental->load(['booking.vehicle', 'booking.customer']);
         $dateIn = Carbon::parse($validated['date_in']);
         $scheduledReturn = $rental->booking->return_date;
+        $isAdmin = (bool) $request->user()?->isAdmin();
+
+        if (! $isAdmin && ! empty($validated['scheduled_available_at'])) {
+            return response()->json([
+                'message' => 'Only administrators can schedule when a vehicle becomes available again.',
+            ], 403);
+        }
+
+        $scheduledAvailableAt = ($isAdmin && ! empty($validated['scheduled_available_at']))
+            ? Carbon::parse($validated['scheduled_available_at'])
+            : null;
 
         $penaltyAmount = 0;
         if ($dateIn->gt($scheduledReturn)) {
@@ -134,8 +151,6 @@ class RentalController extends Controller
             $returnPhotoPath = $request->file('return_inspection_photo')->store('inspections', 'public');
         }
 
-        $isAdmin = (bool) $request->user()?->isAdmin();
-
         $rental->update([
             'date_in' => $dateIn,
             'odometer_in' => $validated['odometer_in'],
@@ -146,7 +161,7 @@ class RentalController extends Controller
         ]);
 
         if ($isAdmin) {
-            $this->finalizeReturnedRental($rental, $validated['remarks'] ?? null);
+            $this->finalizeReturnedRental($rental, $validated['remarks'] ?? null, $scheduledAvailableAt);
             $this->sendReturnThankYouEmail($rental);
 
             SecurityLogger::log(
@@ -156,13 +171,21 @@ class RentalController extends Controller
                 $penaltyAmount > 0 ? 'warning' : 'info',
                 $request->user(),
                 null,
-                ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $penaltyAmount]
+                [
+                    'booking_id' => $rental->booking_id,
+                    'rental_id' => $rental->id,
+                    'penalty_amount' => $penaltyAmount,
+                    'scheduled_available_at' => $scheduledAvailableAt?->toIso8601String(),
+                ]
             );
         } else {
+            // Immediately place returned vehicle under maintenance while awaiting admin approval & schedule
+            $this->ensurePostRentalMaintenance($rental, $validated['remarks'] ?? null, null);
+
             SecurityLogger::log(
                 $request,
                 'rental_return_submitted',
-                "Employee submitted return for booking {$rental->booking->reference_code} (pending admin approval).",
+                "Employee submitted return for booking {$rental->booking->reference_code} (pending admin approval; vehicle placed under maintenance).",
                 'info',
                 $request->user(),
                 null,
@@ -170,7 +193,7 @@ class RentalController extends Controller
             );
         }
 
-        $rental->load(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
+        $rental->load(['booking.customer', 'booking.vehicle.category', 'booking.vehicle.activeMaintenance', 'releasedBy']);
 
         return response()->json($rental);
     }
@@ -192,8 +215,11 @@ class RentalController extends Controller
             ], 422);
         }
 
+        $minAvailableAfter = ($rental->date_in ?? $rental->date_out)->toDateTimeString();
+
         $validated = $request->validate([
             'remarks' => ['nullable', 'string'],
+            'scheduled_available_at' => ['nullable', 'date', 'after:' . $minAvailableAfter, 'after:now'],
         ]);
 
         $rental->load(['booking.vehicle', 'booking.customer']);
@@ -202,10 +228,14 @@ class RentalController extends Controller
             $rental->remarks = trim($validated['remarks']);
         }
 
+        $scheduledAvailableAt = ! empty($validated['scheduled_available_at'])
+            ? Carbon::parse($validated['scheduled_available_at'])
+            : null;
+
         $rental->status = 'returned';
         $rental->save();
 
-        $this->finalizeReturnedRental($rental, $rental->remarks);
+        $this->finalizeReturnedRental($rental, $rental->remarks, $scheduledAvailableAt);
         $this->sendReturnThankYouEmail($rental);
 
         SecurityLogger::log(
@@ -215,10 +245,15 @@ class RentalController extends Controller
             (float) $rental->penalty_amount > 0 ? 'warning' : 'info',
             $request->user(),
             null,
-            ['booking_id' => $rental->booking_id, 'rental_id' => $rental->id, 'penalty_amount' => $rental->penalty_amount]
+            [
+                'booking_id' => $rental->booking_id,
+                'rental_id' => $rental->id,
+                'penalty_amount' => $rental->penalty_amount,
+                'scheduled_available_at' => $scheduledAvailableAt?->toIso8601String(),
+            ]
         );
 
-        $rental->load(['booking.customer', 'booking.vehicle.category', 'releasedBy']);
+        $rental->load(['booking.customer', 'booking.vehicle.category', 'booking.vehicle.activeMaintenance', 'releasedBy']);
 
         return response()->json($rental);
     }
@@ -293,30 +328,56 @@ class RentalController extends Controller
         return response()->json($rental);
     }
 
-    private function finalizeReturnedRental(Rental $rental, ?string $remarks): void
+    private function finalizeReturnedRental(Rental $rental, ?string $remarks, ?Carbon $scheduledAvailableAt = null): void
     {
-        DB::transaction(function () use ($rental, $remarks) {
+        DB::transaction(function () use ($rental, $remarks, $scheduledAvailableAt) {
             $rental->booking->update(['status' => 'completed']);
-
-            $vehicle = $rental->booking->vehicle;
-            $vehicle->update(['status' => 'maintenance']);
-
-            $description = "Post-rental inspection ({$rental->booking->reference_code})";
-            if (! empty($remarks)) {
-                $description .= " — {$remarks}";
-            }
-
-            if (! $vehicle->maintenances()->where('status', 'ongoing')->exists()) {
-                Maintenance::create([
-                    'vehicle_id' => $vehicle->id,
-                    'description' => $description,
-                    'cost' => 0,
-                    'date_started' => now()->toDateString(),
-                    'date_finished' => null,
-                    'status' => 'ongoing',
-                ]);
-            }
+            $this->ensurePostRentalMaintenance($rental, $remarks, $scheduledAvailableAt);
         });
+    }
+
+    private function ensurePostRentalMaintenance(Rental $rental, ?string $remarks, ?Carbon $scheduledAvailableAt = null): void
+    {
+        $vehicle = $rental->booking->vehicle;
+        $vehicle->update(['status' => 'maintenance']);
+
+        $description = "Post-rental inspection ({$rental->booking->reference_code})";
+        if (! empty($remarks)) {
+            $description .= " — {$remarks}";
+        }
+
+        $startedAt = $rental->date_in ?? now();
+
+        $existingForBooking = $vehicle->maintenances()
+            ->where('status', 'ongoing')
+            ->where('booking_id', $rental->booking_id)
+            ->first();
+
+        if ($existingForBooking) {
+            $updates = [
+                'description' => $description,
+                'date_started' => $startedAt,
+            ];
+            if ($scheduledAvailableAt !== null) {
+                $updates['scheduled_available_at'] = $scheduledAvailableAt;
+            }
+            $existingForBooking->update($updates);
+
+            return;
+        }
+
+        if (! $vehicle->maintenances()->where('status', 'ongoing')->exists()) {
+            Maintenance::create([
+                'vehicle_id' => $vehicle->id,
+                'booking_id' => $rental->booking_id,
+                'description' => $description,
+                'cost' => 0,
+                'date_started' => $startedAt,
+                'date_finished' => null,
+                'scheduled_available_at' => $scheduledAvailableAt,
+                'status' => 'ongoing',
+            ]);
+        }
     }
 
     private function sendReturnThankYouEmail(Rental $rental): void
