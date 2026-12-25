@@ -366,12 +366,72 @@
                             </template>
                         </v-alert>
 
+                        <!-- Admin Post-Rental Maintenance Schedule -->
+                        <v-card
+                            v-if="authStore.isAdmin"
+                            variant="outlined"
+                            rounded="lg"
+                            class="pa-4 mb-3"
+                            style="border-color: #C6A15B; background-color: #FAF9F6;"
+                        >
+                            <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-2">
+                                <div>
+                                    <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                        Post-Rental Maintenance Schedule
+                                    </div>
+                                    <div class="text-body-2 font-weight-bold" style="color: #101D32;">
+                                        Next Available Date &amp; Time (Optional)
+                                    </div>
+                                </div>
+                                <v-btn
+                                    v-if="returnForm.scheduled_available_at"
+                                    size="x-small"
+                                    variant="text"
+                                    color="primary"
+                                    @click="returnForm.scheduled_available_at = ''"
+                                >
+                                    Clear (Manual)
+                                </v-btn>
+                            </div>
+
+                            <v-text-field
+                                v-model="returnForm.scheduled_available_at"
+                                label="Automatically Change to Available At"
+                                type="datetime-local"
+                                density="comfortable"
+                                :rules="returnScheduledRules"
+                                hint="Leave empty to keep the vehicle under Maintenance until you mark it Available manually."
+                                persistent-hint
+                                class="mb-2"
+                            />
+
+                            <div class="d-flex flex-wrap align-center ga-1">
+                                <span class="text-caption font-weight-bold mr-1" style="color: #777777;">Quick Duration:</span>
+                                <v-chip
+                                    v-for="preset in maintenancePresets"
+                                    :key="preset.label"
+                                    size="x-small"
+                                    color="primary"
+                                    variant="tonal"
+                                    class="cursor-pointer font-weight-medium"
+                                    @click="applyReturnPreset(preset.hours)"
+                                >
+                                    {{ preset.label }}
+                                </v-chip>
+                            </div>
+                        </v-card>
+
                         <v-alert type="info" variant="tonal" density="compact">
                             <template v-if="authStore.isAdmin">
-                                Approving return marks this rental <strong>Returned</strong>, moves the vehicle to <strong>Maintenance</strong> for inspection, and sends a Thank-You notification to the customer's Gmail.
+                                <template v-if="returnForm.scheduled_available_at">
+                                    Vehicle will enter <strong>Maintenance</strong> starting <strong>{{ formatDateTime(returnForm.date_in) }}</strong> and automatically become <strong>Available</strong> on <strong>{{ formatDateTime(returnForm.scheduled_available_at) }}</strong>.
+                                </template>
+                                <template v-else>
+                                    Vehicle will automatically enter <strong>Maintenance</strong> starting <strong>{{ formatDateTime(returnForm.date_in) }}</strong> and stay unavailable until an Admin marks it <strong>Available</strong>.
+                                </template>
                             </template>
                             <template v-else>
-                                Submitting return details places this rental under <strong>Pending Approval</strong> until an Administrator approves it and notifies the customer.
+                                Submitting return details immediately places the vehicle under <strong>Maintenance</strong> and awaits Administrator approval &amp; availability scheduling.
                             </template>
                         </v-alert>
                     </v-card-text>
@@ -441,8 +501,66 @@
                         class="mb-3"
                     />
 
+                    <!-- Admin Post-Rental Maintenance Schedule -->
+                    <v-card
+                        variant="outlined"
+                        rounded="lg"
+                        class="pa-4 mb-3"
+                        style="border-color: #C6A15B; background-color: #FAF9F6;"
+                    >
+                        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-2">
+                            <div>
+                                <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.1em;">
+                                    Post-Rental Maintenance Schedule
+                                </div>
+                                <div class="text-body-2 font-weight-bold" style="color: #101D32;">
+                                    Next Available Date &amp; Time (Optional)
+                                </div>
+                            </div>
+                            <v-btn
+                                v-if="approveScheduledAvailableAt"
+                                size="x-small"
+                                variant="text"
+                                color="primary"
+                                @click="approveScheduledAvailableAt = ''"
+                            >
+                                Clear (Manual)
+                            </v-btn>
+                        </div>
+
+                        <v-text-field
+                            v-model="approveScheduledAvailableAt"
+                            label="Automatically Change to Available At"
+                            type="datetime-local"
+                            density="comfortable"
+                            hint="Leave empty to keep the vehicle under Maintenance until you mark it Available manually."
+                            persistent-hint
+                            class="mb-2"
+                        />
+
+                        <div class="d-flex flex-wrap align-center ga-1">
+                            <span class="text-caption font-weight-bold mr-1" style="color: #777777;">Quick Duration:</span>
+                            <v-chip
+                                v-for="preset in maintenancePresets"
+                                :key="preset.label"
+                                size="x-small"
+                                color="primary"
+                                variant="tonal"
+                                class="cursor-pointer font-weight-medium"
+                                @click="applyApprovePreset(preset.hours)"
+                            >
+                                {{ preset.label }}
+                            </v-chip>
+                        </div>
+                    </v-card>
+
                     <v-alert type="success" variant="tonal" density="compact" icon="mdi-email-check-outline">
-                        Approving marks this rental <strong>Returned</strong>, moves the vehicle to <strong>Maintenance</strong>, and sends a <strong>Thank-You email</strong> to the customer's Gmail.
+                        <template v-if="approveScheduledAvailableAt">
+                            Approving keeps the vehicle in <strong>Maintenance</strong> until <strong>{{ formatDateTime(approveScheduledAvailableAt) }}</strong> (when it auto-becomes Available) and sends the Thank-You email.
+                        </template>
+                        <template v-else>
+                            Approving keeps the vehicle in <strong>Maintenance</strong> until an Admin marks it Available, and sends a <strong>Thank-You email</strong> to the customer's Gmail.
+                        </template>
                     </v-alert>
                 </v-card-text>
 
@@ -653,7 +771,15 @@ const approveError = ref('');
 const returningRental = ref(null);
 const approvingRental = ref(null);
 const approveRemarks = ref('');
+const approveScheduledAvailableAt = ref('');
 const viewingRental = ref(null);
+
+const maintenancePresets = [
+    { label: '+12 hrs', hours: 12 },
+    { label: '+24 hrs (1 day)', hours: 24 },
+    { label: '+48 hrs (2 days)', hours: 48 },
+    { label: '+72 hrs (3 days)', hours: 72 },
+];
 
 const releaseForm = reactive({
     booking_id: null,
@@ -668,6 +794,7 @@ const returnForm = reactive({
     odometer_in: 0,
     remarks: '',
     return_inspection_photo: null,
+    scheduled_available_at: '',
 });
 
 const inspectionUpload = reactive({
@@ -721,6 +848,25 @@ const odometerInRules = computed(() => [
     (v) => (v !== '' && v !== null) || 'Odometer in is required.',
     (v) => !returningRental.value || Number(v) >= Number(returningRental.value.odometer_out) || `Must be at least ${returningRental.value.odometer_out} km.`,
 ]);
+
+const returnScheduledRules = [
+    (v) => !v || !returnForm.date_in || new Date(v) > new Date(returnForm.date_in) || 'Must be after the return date & time.',
+    (v) => !v || new Date(v) > new Date() || 'Must be in the future.',
+];
+
+function applyReturnPreset(hours) {
+    const base = returnForm.date_in ? new Date(returnForm.date_in) : new Date();
+    const start = Number.isNaN(base.getTime()) ? new Date() : base;
+    const target = new Date(start.getTime() + hours * 60 * 60 * 1000);
+    returnForm.scheduled_available_at = toLocalInput(target <= new Date() ? new Date(Date.now() + hours * 60 * 60 * 1000) : target);
+}
+
+function applyApprovePreset(hours) {
+    const base = approvingRental.value?.date_in ? new Date(approvingRental.value.date_in) : new Date();
+    const start = Number.isNaN(base.getTime()) ? new Date() : base;
+    const target = new Date(start.getTime() + hours * 60 * 60 * 1000);
+    approveScheduledAvailableAt.value = toLocalInput(target <= new Date() ? new Date(Date.now() + hours * 60 * 60 * 1000) : target);
+}
 
 const estimatedPenalty = computed(() => {
     if (!returningRental.value || !returnForm.date_in) return 0;
@@ -818,6 +964,7 @@ function openReturnDialog(item) {
     returnForm.odometer_in = item.odometer_out;
     returnForm.remarks = item.remarks || '';
     returnForm.return_inspection_photo = null;
+    returnForm.scheduled_available_at = '';
     returnDialog.value = true;
 }
 
@@ -882,13 +1029,18 @@ async function submitReturn() {
         if (returnFile) {
             fd.append('return_inspection_photo', returnFile);
         }
+        if (authStore.isAdmin && returnForm.scheduled_available_at) {
+            fd.append('scheduled_available_at', returnForm.scheduled_available_at.replace('T', ' '));
+        }
 
         const { data } = await api.post(`/admin/rentals/${returningRental.value.id}/return`, fd, {
             headers: { 'Content-Type': 'multipart/form-data' },
         });
         returnDialog.value = false;
         if (data.status === 'pending_return') {
-            notify('Return submitted for Admin approval.', 'warning');
+            notify('Return submitted — vehicle moved to Maintenance pending Admin approval.', 'warning');
+        } else if (returnForm.scheduled_available_at) {
+            notify(`Return approved! Vehicle is in Maintenance until ${formatDateTime(returnForm.scheduled_available_at)}.`);
         } else {
             notify('Return approved, vehicle moved to Maintenance, and thank-you email sent!');
         }
@@ -907,6 +1059,7 @@ function openApproveDialog(item) {
     approveError.value = '';
     approvingRental.value = item;
     approveRemarks.value = item.remarks || '';
+    approveScheduledAvailableAt.value = '';
     approveDialog.value = true;
 }
 
@@ -917,12 +1070,22 @@ async function confirmApproveReturn() {
     try {
         await api.post(`/admin/rentals/${approvingRental.value.id}/approve-return`, {
             remarks: approveRemarks.value.trim() || null,
+            scheduled_available_at: approveScheduledAvailableAt.value
+                ? approveScheduledAvailableAt.value.replace('T', ' ')
+                : null,
         });
         approveDialog.value = false;
-        notify('Return approved, vehicle moved to Maintenance, and thank-you email sent to customer!');
+        notify(
+            approveScheduledAvailableAt.value
+                ? `Return approved! Vehicle stays in Maintenance until ${formatDateTime(approveScheduledAvailableAt.value)}.`
+                : 'Return approved, vehicle stays in Maintenance, and thank-you email sent to customer!'
+        );
         await fetchData();
     } catch (error) {
-        approveError.value = error.response?.data?.message || 'Unable to approve return.';
+        const errors = error.response?.data?.errors;
+        approveError.value = errors
+            ? Object.values(errors).flat().join(' ')
+            : (error.response?.data?.message || 'Unable to approve return.');
     } finally {
         submitting.value = false;
     }
