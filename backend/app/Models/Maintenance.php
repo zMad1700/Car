@@ -14,10 +14,12 @@ class Maintenance extends Model
 
     protected $fillable = [
         'vehicle_id',
+        'booking_id',
         'description',
         'cost',
         'date_started',
         'date_finished',
+        'scheduled_available_at',
         'status',
     ];
 
@@ -25,13 +27,19 @@ class Maintenance extends Model
     {
         return [
             'cost' => 'decimal:2',
-            'date_started' => 'date',
-            'date_finished' => 'date',
+            'date_started' => 'datetime',
+            'date_finished' => 'datetime',
+            'scheduled_available_at' => 'datetime',
         ];
     }
 
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    public function booking(): BelongsTo
+    {
+        return $this->belongsTo(Booking::class);
     }
 }

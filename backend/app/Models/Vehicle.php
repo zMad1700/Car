@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
 class Vehicle extends Model
@@ -34,6 +35,7 @@ class Vehicle extends Model
         'interior_image_url',
         'second_interior_image_url',
         'interior_images',
+        'next_available_at',
     ];
 
     protected function casts(): array
@@ -76,6 +78,15 @@ class Vehicle extends Model
         );
     }
 
+    protected function nextAvailableAt(): Attribute
+    {
+        return Attribute::make(
+            get: fn () => $this->relationLoaded('activeMaintenance')
+                ? $this->activeMaintenance?->scheduled_available_at?->toIso8601String()
+                : null,
+        );
+    }
+
     private function resolveAssetUrl(?string $path): ?string
     {
         if (! $path) {
@@ -106,5 +117,12 @@ class Vehicle extends Model
     public function maintenances(): HasMany
     {
         return $this->hasMany(Maintenance::class);
+    }
+
+    public function activeMaintenance(): HasOne
+    {
+        return $this->hasOne(Maintenance::class)
+            ->where('status', 'ongoing')
+            ->latestOfMany('date_started');
     }
 }
