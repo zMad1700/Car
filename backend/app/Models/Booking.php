@@ -65,6 +65,16 @@ class Booking extends Model
         return $this->hasMany(EmailLog::class);
     }
 
+    public function refundRequests(): HasMany
+    {
+        return $this->hasMany(RefundRequest::class);
+    }
+
+    public function latestRefundRequest(): HasOne
+    {
+        return $this->hasOne(RefundRequest::class)->latestOfMany('id');
+    }
+
     /**
      * Post-return turnaround window: e.g., return on the 9th blocks through the end of the 10th; 11th onwards is open.
      */
@@ -84,7 +94,10 @@ class Booking extends Model
 
         return $query
             ->when($excludeBookingId, fn ($q) => $q->where('id', '!=', $excludeBookingId))
-            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) {
+                $q->whereIn('status', ['pending', 'confirmed'])
+                    ->orWhereHas('rental', fn ($rq) => $rq->whereNull('date_in'));
+            })
             ->where('pickup_date', '<=', $newBlockedUntil)
             ->where('return_date', '>=', $existingCutoff);
     }
