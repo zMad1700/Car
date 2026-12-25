@@ -153,7 +153,13 @@
                             density="compact"
                             class="mt-1 mb-3"
                         >
-                            This vehicle is currently under maintenance and cannot be booked.
+                            <template v-if="maintenanceAvailableAt">
+                                This vehicle is currently under maintenance and is scheduled to become available on
+                                <strong>{{ formatScheduleDateTime(maintenanceAvailableAt) }}</strong>.
+                            </template>
+                            <template v-else>
+                                This vehicle is currently under maintenance and cannot be booked until the administrator marks it as available.
+                            </template>
                         </v-alert>
 
                         <!-- Downpayment Section (Minimum PHP 500) -->
@@ -412,6 +418,7 @@ const mockPaymentRef = ref('0917-000-0000');
 const formRef = ref(null);
 const reservedSlots = ref([]);
 const maintenanceBlocked = ref(false);
+const maintenanceAvailableAt = ref(null);
 
 const paymentMethods = [
     { title: 'GCash (Simulated)', value: 'gcash' },
@@ -474,11 +481,13 @@ async function fetchAvailability() {
     if (!form.vehicle_id) {
         reservedSlots.value = [];
         maintenanceBlocked.value = false;
+        maintenanceAvailableAt.value = null;
         return;
     }
     try {
         const { data } = await api.get(`/vehicles/${form.vehicle_id}/availability`);
         maintenanceBlocked.value = Boolean(data.maintenance_blocked);
+        maintenanceAvailableAt.value = data.maintenance_available_at || null;
         reservedSlots.value = data.reserved_slots || [];
     } catch (_) {
         // Backend validation will still enforce schedule conflict checks

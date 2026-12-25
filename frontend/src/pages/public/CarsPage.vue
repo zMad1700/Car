@@ -79,11 +79,26 @@
                 sm="6"
                 md="4"
             >
-                <VehicleCard :vehicle="vehicle">
+                <VehicleCard :vehicle="vehicle" class="h-100">
                     <template #actions>
                         <div class="w-100 d-flex flex-column ga-2">
                             <div
-                                v-if="vehicle.bookings?.length"
+                                v-if="vehicle.status === 'maintenance'"
+                                class="text-caption px-3 py-1 rounded-lg d-flex align-center justify-space-between"
+                                style="background-color: #FEF2F2; border: 1px solid #FECACA; color: #991B1B;"
+                            >
+                                <span>
+                                    <v-icon icon="mdi-wrench-clock" size="14" class="mr-1" />
+                                    <template v-if="vehicle.next_available_at">
+                                        Available {{ formatDateTime(vehicle.next_available_at) }}
+                                    </template>
+                                    <template v-else>
+                                        Awaiting admin inspection &amp; clearance
+                                    </template>
+                                </span>
+                            </div>
+                            <div
+                                v-else-if="vehicle.bookings?.length"
                                 class="text-caption px-3 py-1 rounded-lg d-flex align-center justify-space-between"
                                 style="background-color: #FFFBEB; border: 1px solid #FDE68A; color: #92400E;"
                             >
@@ -313,6 +328,17 @@ function formatMoney(value) {
     return Number(value || 0).toLocaleString('en-PH', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
+    });
+}
+
+function formatDateTime(value) {
+    if (!value) return '';
+    return new Date(value).toLocaleString('en-PH', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
     });
 }
 

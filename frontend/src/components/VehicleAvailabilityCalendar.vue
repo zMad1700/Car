@@ -23,7 +23,13 @@
         <v-progress-linear v-if="loading" indeterminate color="secondary" class="mb-3" />
 
         <v-alert v-if="maintenanceBlocked" type="error" variant="tonal" density="compact" class="mb-3">
-            This vehicle is currently under maintenance and cannot be booked until servicing is completed.
+            <template v-if="maintenanceAvailableAt">
+                This vehicle is currently under maintenance and is scheduled to become available on
+                <strong>{{ formatDateTime(maintenanceAvailableAt) }}</strong>.
+            </template>
+            <template v-else>
+                This vehicle is currently under maintenance and cannot be booked until the administrator marks it as available.
+            </template>
         </v-alert>
 
         <div v-if="selectable && !maintenanceBlocked" class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
@@ -186,6 +192,7 @@ const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const loading = ref(false);
 const maintenanceBlocked = ref(false);
+const maintenanceAvailableAt = ref(null);
 const reservedSlots = ref([]);
 const pickTarget = ref('pickup');
 
@@ -377,6 +384,7 @@ async function fetchAvailability() {
     if (!props.vehicleId) {
         reservedSlots.value = [];
         maintenanceBlocked.value = false;
+        maintenanceAvailableAt.value = null;
         return;
     }
 
@@ -384,9 +392,11 @@ async function fetchAvailability() {
     try {
         const { data } = await api.get(`/vehicles/${props.vehicleId}/availability`);
         maintenanceBlocked.value = Boolean(data.maintenance_blocked);
+        maintenanceAvailableAt.value = data.maintenance_available_at || null;
         reservedSlots.value = data.reserved_slots || [];
         emit('availability-loaded', {
             maintenance_blocked: maintenanceBlocked.value,
+            maintenance_available_at: maintenanceAvailableAt.value,
             reserved_slots: reservedSlots.value,
         });
     } finally {
