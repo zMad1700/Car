@@ -305,7 +305,7 @@ const allNavItems = [
     { title: 'Rentals', icon: 'mdi-key-chain-variant', to: '/admin/rentals', exact: false },
     { title: 'Payments', icon: 'mdi-cash-multiple', to: '/admin/payments', exact: false },
     { title: 'Maintenance', icon: 'mdi-wrench-outline', to: '/admin/maintenance', exact: false },
-    { title: 'Employees', icon: 'mdi-account-tie-outline', to: '/admin/employees', exact: false, adminOnly: true },
+    { title: 'Staff Accounts', icon: 'mdi-account-tie-outline', to: '/admin/employees', exact: false, adminOnly: true },
     { title: 'Reports', icon: 'mdi-chart-box-outline', to: '/admin/reports', exact: false, adminOnly: true },
     { title: 'Security Logs', icon: 'mdi-shield-check-outline', to: '/admin/security', exact: false, adminOnly: true },
 ];

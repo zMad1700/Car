@@ -13,6 +13,7 @@ export const useAuthStore = defineStore('auth', () => {
     const role = computed(() => user.value?.role || null);
     const isAdmin = computed(() => role.value === 'admin');
     const isEmployee = computed(() => role.value === 'employee');
+    const mustChangePassword = computed(() => Boolean(user.value?.must_change_password));
 
     function setToken(newToken) {
         token.value = newToken;
@@ -65,6 +66,11 @@ export const useAuthStore = defineStore('auth', () => {
         if (data.token) {
             setToken(data.token);
         }
+        if (data.user) {
+            setUser(data.user);
+        } else if (user.value) {
+            setUser({ ...user.value, must_change_password: false });
+        }
         return data;
     }
 
@@ -86,6 +92,7 @@ export const useAuthStore = defineStore('auth', () => {
         role,
         isAdmin,
         isEmployee,
+        mustChangePassword,
         loading,
         isAuthenticated,
         setToken,

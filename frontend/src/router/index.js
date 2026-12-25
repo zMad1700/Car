@@ -8,6 +8,7 @@ import BookingPage from '@/pages/public/BookingPage.vue';
 import ReceiptPage from '@/pages/public/ReceiptPage.vue';
 import TrackBookingPage from '@/pages/public/TrackBookingPage.vue';
 import StaffPortalLogin from '@/pages/public/StaffPortalLogin.vue';
+import ForceChangePasswordPage from '@/pages/public/ForceChangePasswordPage.vue';
 import DashboardPage from '@/pages/admin/DashboardPage.vue';
 import VehiclesPage from '@/pages/admin/VehiclesPage.vue';
 import CategoriesPage from '@/pages/admin/CategoriesPage.vue';
@@ -63,6 +64,12 @@ const routes = [
         ],
     },
     {
+        path: '/change-password',
+        name: 'force-change-password',
+        component: ForceChangePasswordPage,
+        meta: { title: 'Change Default Password', requiresAuth: true, passwordChangeOnly: true },
+    },
+    {
         path: '/admin',
         component: AdminLayout,
         meta: { requiresAuth: true },
@@ -113,7 +120,7 @@ const routes = [
                 path: 'employees',
                 name: 'admin.employees',
                 component: EmployeesPage,
-                meta: { title: 'Admin - Employees', pageTitle: 'Employee Accounts', adminOnly: true },
+                meta: { title: 'Admin - Staff Accounts', pageTitle: 'Staff Accounts', adminOnly: true },
             },
             {
                 path: 'reports',
@@ -146,6 +153,25 @@ const router = createRouter({
 router.beforeEach(async (to) => {
     const authStore = useAuthStore();
 
+    if (authStore.isAuthenticated && !authStore.user) {
+        await authStore.fetchUser();
+    }
+
+    // Strict first-login password change gate: no other page is accessible until password is changed
+    if (authStore.isAuthenticated && authStore.mustChangePassword) {
+        if (to.name !== 'force-change-password') {
+            return { name: 'force-change-password' };
+        }
+        return true;
+    }
+
+    if (to.name === 'force-change-password') {
+        if (!authStore.isAuthenticated) {
+            return { name: 'staff-portal' };
+        }
+        return { name: 'admin.dashboard' };
+    }
+
     if (to.matched.some((record) => record.meta.requiresAuth)) {
         if (!authStore.isAuthenticated) {
             return {
@@ -154,30 +180,13 @@ router.beforeEach(async (to) => {
             };
         }
 
-        if (!authStore.user) {
-            const user = await authStore.fetchUser();
-            if (!user) {
-                return {
-                    name: 'staff-portal',
-                    query: { redirect: to.fullPath },
-                };
-            }
-        }
-
         if (to.matched.some((record) => record.meta.adminOnly) && !authStore.isAdmin) {
             return { name: 'admin.dashboard' };
         }
     }
 
     if (to.matched.some((record) => record.meta.guestOnly) && authStore.isAuthenticated) {
-        if (!authStore.user) {
-            const user = await authStore.fetchUser();
-            if (user) {
-                return { name: 'admin.dashboard' };
-            }
-        } else {
-            return { name: 'admin.dashboard' };
-        }
+        return { name: 'admin.dashboard' };
     }
 
     return true;

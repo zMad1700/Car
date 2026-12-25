@@ -22,6 +22,13 @@ api.interceptors.response.use(
         if (error.response?.status === 401) {
             localStorage.removeItem('admin_token');
         }
+        if (
+            error.response?.status === 403 &&
+            error.response?.data?.must_change_password &&
+            window.location.pathname !== '/change-password'
+        ) {
+            window.location.assign('/change-password');
+        }
         return Promise.reject(error);
     }
 );
