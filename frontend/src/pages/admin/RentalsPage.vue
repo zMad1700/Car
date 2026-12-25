@@ -217,6 +217,85 @@
                             class="mb-3"
                         />
 
+                        <!-- Payment Verification Card (Full Payment Required Before Release) -->
+                        <v-card
+                            v-if="selectedReleasePayment"
+                            variant="outlined"
+                            rounded="lg"
+                            class="pa-4 mb-4"
+                            :style="selectedReleasePayment.isFullyPaid
+                                ? 'border-color: #2E7D5B; background-color: #F0FDF4;'
+                                : 'border-color: #B83B3B; background-color: #FEF2F2;'"
+                        >
+                            <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
+                                <div class="text-caption font-weight-bold text-uppercase" :style="{ color: selectedReleasePayment.isFullyPaid ? '#166534' : '#991B1B', letterSpacing: '0.08em' }">
+                                    Payment Verification
+                                </div>
+                                <v-chip
+                                    size="x-small"
+                                    :color="selectedReleasePayment.isFullyPaid ? 'success' : 'error'"
+                                    variant="flat"
+                                    :prepend-icon="selectedReleasePayment.isFullyPaid ? 'mdi-check-circle' : 'mdi-alert-circle'"
+                                    class="font-weight-bold"
+                                >
+                                    {{ selectedReleasePayment.isFullyPaid ? 'Fully Paid — Ready to Release' : 'Balance Unpaid — Release Blocked' }}
+                                </v-chip>
+                            </div>
+
+                            <v-row dense class="text-body-2">
+                                <v-col cols="4">
+                                    <div class="text-caption" style="color: #555555;">Total Rental</div>
+                                    <div class="font-weight-bold" style="color: #101D32;">
+                                        PHP {{ formatMoney(selectedReleasePayment.totalAmount) }}
+                                    </div>
+                                </v-col>
+                                <v-col cols="4">
+                                    <div class="text-caption" style="color: #555555;">Total Paid</div>
+                                    <div class="font-weight-bold text-success">
+                                        PHP {{ formatMoney(selectedReleasePayment.totalPaid) }}
+                                    </div>
+                                </v-col>
+                                <v-col cols="4">
+                                    <div class="text-caption" style="color: #555555;">Remaining Balance</div>
+                                    <div class="font-weight-bold" :style="{ color: selectedReleasePayment.isFullyPaid ? '#166534' : '#B83B3B' }">
+                                        PHP {{ formatMoney(selectedReleasePayment.remaining) }}
+                                    </div>
+                                </v-col>
+                            </v-row>
+
+                            <!-- Quick Settle Remaining Balance -->
+                            <div v-if="!selectedReleasePayment.isFullyPaid" class="mt-3 pt-3" style="border-top: 1px solid rgba(184, 59, 59, 0.2);">
+                                <div class="text-caption mb-2" style="color: #991B1B;">
+                                    Customer must settle the remaining balance of <strong>PHP {{ formatMoney(selectedReleasePayment.remaining) }}</strong> before this vehicle can be released.
+                                </div>
+                                <div class="d-flex flex-wrap align-center ga-2">
+                                    <v-select
+                                        v-model="settleMethod"
+                                        :items="[
+                                            { title: 'Cash', value: 'cash' },
+                                            { title: 'GCash', value: 'gcash' },
+                                            { title: 'Card', value: 'card' },
+                                        ]"
+                                        label="Method"
+                                        density="compact"
+                                        hide-details
+                                        style="max-width: 140px; background: #FFFFFF;"
+                                    />
+                                    <v-btn
+                                        size="small"
+                                        color="success"
+                                        variant="flat"
+                                        prepend-icon="mdi-cash-check"
+                                        class="font-weight-bold"
+                                        :loading="settlingBalance"
+                                        @click="settleRemainingBalance"
+                                    >
+                                        Record Full Balance (PHP {{ formatMoney(selectedReleasePayment.remaining) }})
+                                    </v-btn>
+                                </div>
+                            </div>
+                        </v-card>
+
                         <v-row dense>
                             <v-col cols="12" sm="6">
                                 <v-text-field
@@ -272,7 +351,7 @@
                             variant="flat"
                             class="px-5"
                             :loading="submitting"
-                            :disabled="!releasableBookings.length"
+                            :disabled="!releasableBookings.length || (selectedReleasePayment && !selectedReleasePayment.isFullyPaid)"
                         >
                             Confirm Release
                         </v-btn>
@@ -765,6 +844,8 @@ const releaseFormRef = ref(null);
 const returnFormRef = ref(null);
 
 const submitting = ref(false);
+const settlingBalance = ref(false);
+const settleMethod = ref('cash');
 const releaseError = ref('');
 const returnError = ref('');
 const approveError = ref('');
@@ -823,6 +904,52 @@ const headers = [
 const releasableBookings = computed(() =>
     confirmedBookings.value.filter((b) => b.status === 'confirmed' && !b.rental)
 );
+
+const selectedReleaseBooking = computed(() =>
+    releasableBookings.value.find((b) => b.id === releaseForm.booking_id) || null
+);
+
+const selectedReleasePayment = computed(() => {
+    const b = selectedReleaseBooking.value;
+    if (!b) return null;
+    const totalAmount = Number(b.total_amount || 0);
+    const grossPaid = (b.payments || [])
+        .filter((p) => p.type !== 'refund')
+        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const refunded = (b.payments || [])
+        .filter((p) => p.type === 'refund')
+        .reduce((sum, p) => sum + Math.abs(Number(p.amount || 0)), 0);
+    const totalPaid = Math.max(0, grossPaid - refunded);
+    const remaining = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
+    return {
+        totalAmount,
+        totalPaid,
+        remaining,
+        isFullyPaid: remaining <= 0,
+    };
+});
+
+async function settleRemainingBalance() {
+    if (!selectedReleaseBooking.value || !selectedReleasePayment.value || selectedReleasePayment.value.remaining <= 0) {
+        return;
+    }
+    releaseError.value = '';
+    settlingBalance.value = true;
+    try {
+        await api.post('/admin/payments', {
+            booking_id: selectedReleaseBooking.value.id,
+            amount: selectedReleasePayment.value.remaining,
+            type: 'rental',
+            method: settleMethod.value,
+        });
+        notify(`Full balance of PHP ${formatMoney(selectedReleasePayment.value.remaining)} verified and recorded!`);
+        await fetchData();
+    } catch (error) {
+        releaseError.value = error.response?.data?.message || 'Failed to record remaining balance.';
+    } finally {
+        settlingBalance.value = false;
+    }
+}
 
 const filteredRentals = computed(() => {
     return rentals.value.filter((item) => {
