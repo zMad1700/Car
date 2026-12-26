@@ -112,31 +112,103 @@
         </v-main>
 
         <v-footer color="primary" class="py-5 d-print-none" style="border-top: 2px solid #C6A15B;">
-            <v-container class="d-flex align-center justify-space-between text-body-2">
+            <v-container class="d-flex align-center justify-center justify-sm-start text-body-2">
                 <div class="d-flex align-center ga-3">
                     <v-icon icon="mdi-car-sports" color="secondary" size="20" />
                     <span style="color: rgba(255, 255, 255, 0.78);">
                         &copy; {{ currentYear }} Car Rental. Classic Luxury &amp; Mobility.
                     </span>
                 </div>
-
-                <v-btn
-                    to="/staff-portal"
-                    variant="text"
-                    size="small"
-                    prepend-icon="mdi-login-variant"
-                    style="color: rgba(198, 161, 91, 0.85);"
-                >
-                    Staff Portal
-                </v-btn>
             </v-container>
         </v-footer>
+
+        <!-- Floating Back-to-Top Button -->
+        <v-scale-transition>
+            <div v-show="showBackToTop" class="back-to-top-wrapper d-print-none">
+                <v-tooltip text="Back to top" location="start">
+                    <template #activator="{ props }">
+                        <v-btn
+                            v-bind="props"
+                            icon
+                            rounded="circle"
+                            size="large"
+                            color="primary"
+                            elevation="8"
+                            aria-label="Back to top"
+                            class="back-to-top-btn"
+                            @click="scrollToTop"
+                        >
+                            <v-icon icon="mdi-arrow-up" color="secondary" size="24" />
+                        </v-btn>
+                    </template>
+                </v-tooltip>
+            </div>
+        </v-scale-transition>
     </v-app>
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 
 const currentYear = new Date().getFullYear();
 const mobileDrawer = ref(false);
+const showBackToTop = ref(false);
+
+function handleScroll() {
+    showBackToTop.value = window.scrollY > 280;
+}
+
+function scrollToTop() {
+    window.scrollTo({
+        top: 0,
+        behavior: 'smooth',
+    });
+}
+
+onMounted(() => {
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('scroll', handleScroll);
+});
 </script>
+
+<style scoped>
+.back-to-top-wrapper {
+    position: fixed;
+    right: 24px;
+    bottom: 28px;
+    z-index: 1005;
+}
+
+.back-to-top-btn {
+    border: 2px solid #C6A15B !important;
+    box-shadow: 0 10px 26px rgba(16, 29, 50, 0.28) !important;
+    animation: backToTopFloat 2.8s ease-in-out infinite;
+    transition: transform 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease !important;
+}
+
+.back-to-top-btn:hover {
+    animation-play-state: paused;
+    transform: translateY(-4px) scale(1.06);
+    box-shadow: 0 14px 32px rgba(198, 161, 91, 0.38) !important;
+}
+
+@keyframes backToTopFloat {
+    0%, 100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-6px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .back-to-top-btn {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+</style>
