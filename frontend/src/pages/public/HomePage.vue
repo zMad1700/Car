@@ -211,11 +211,10 @@
                     <v-chip-group
                         v-model="selectedCategory"
                         mandatory
-                        selected-class="bg-primary text-white"
                     >
                         <v-chip
                             value="all"
-                            variant="outlined"
+                            :variant="selectedCategory === 'all' ? 'flat' : 'outlined'"
                             color="primary"
                             filter
                             class="font-weight-medium"
@@ -226,7 +225,7 @@
                             v-for="cat in categoryFilters"
                             :key="cat"
                             :value="cat"
-                            variant="outlined"
+                            :variant="selectedCategory === cat ? 'flat' : 'outlined'"
                             color="primary"
                             filter
                             class="font-weight-medium"
