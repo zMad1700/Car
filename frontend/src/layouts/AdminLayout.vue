@@ -61,54 +61,75 @@
 
             <template #append>
                 <v-divider style="border-color: rgba(198, 161, 91, 0.2);" />
-                <div :class="isRail ? 'pa-2 d-flex flex-column align-center ga-1' : 'pa-3 d-flex flex-column ga-1'">
-                    <v-btn
-                        v-if="isRail"
-                        icon
-                        variant="outlined"
-                        color="white"
-                        size="small"
-                        aria-label="Change Password"
-                        @click="openPasswordDialog"
-                    >
-                        <v-icon icon="mdi-key-change" />
-                        <v-tooltip activator="parent" location="end">Change Password</v-tooltip>
-                    </v-btn>
-                    <v-btn
-                        v-else
-                        variant="outlined"
-                        color="white"
-                        block
-                        size="small"
-                        prepend-icon="mdi-key-change"
-                        @click="openPasswordDialog"
-                    >
-                        Change Password
-                    </v-btn>
+                <div :class="isRail ? 'pa-2 d-flex flex-column align-center ga-2' : 'pa-3 d-flex flex-column ga-2'">
+                    <!-- Logged-in Account Summary -->
+                    <v-tooltip v-if="isRail" location="end">
+                        <template #activator="{ props }">
+                            <v-avatar
+                                v-bind="props"
+                                color="rgba(198, 161, 91, 0.18)"
+                                size="36"
+                                rounded="lg"
+                                style="border: 1px solid rgba(198, 161, 91, 0.45);"
+                            >
+                                <span class="text-caption font-weight-bold" style="color: #C6A15B;">
+                                    {{ userInitials }}
+                                </span>
+                            </v-avatar>
+                        </template>
+                        <div>
+                            <div class="font-weight-bold">{{ authStore.user?.name || 'Staff Account' }}</div>
+                            <div class="text-caption">{{ authStore.user?.email || '' }}</div>
+                        </div>
+                    </v-tooltip>
 
-                    <v-btn
-                        v-if="isRail"
-                        to="/"
-                        icon
-                        variant="outlined"
-                        color="secondary"
-                        size="small"
-                        aria-label="Public Site"
-                    >
-                        <v-icon icon="mdi-open-in-new" />
-                        <v-tooltip activator="parent" location="end">Public Site</v-tooltip>
-                    </v-btn>
-                    <v-btn
+                    <v-sheet
                         v-else
-                        to="/"
-                        variant="outlined"
-                        color="secondary"
-                        block
-                        size="small"
-                        prepend-icon="mdi-open-in-new"
+                        rounded="lg"
+                        class="pa-2 px-3 d-flex align-center ga-3"
+                        color="rgba(255, 255, 255, 0.05)"
+                        style="border: 1px solid rgba(198, 161, 91, 0.22);"
                     >
-                        Public Site
-                    </v-btn>
+                        <v-avatar
+                            color="rgba(198, 161, 91, 0.18)"
+                            size="36"
+                            rounded="lg"
+                            class="flex-shrink-0"
+                            style="border: 1px solid rgba(198, 161, 91, 0.45);"
+                        >
+                            <span class="text-caption font-weight-bold" style="color: #C6A15B;">
+                                {{ userInitials }}
+                            </span>
+                        </v-avatar>
+                        <div class="overflow-hidden flex-grow-1">
+                            <div class="d-flex align-center justify-space-between ga-1">
+                                <span
+                                    class="text-caption text-uppercase font-weight-bold"
+                                    style="color: #C6A15B; font-size: 0.62rem !important; letter-spacing: 0.08em;"
+                                >
+                                    Signed in as
+                                </span>
+                                <v-chip
+                                    size="x-small"
+                                    color="secondary"
+                                    variant="tonal"
+                                    class="text-capitalize font-weight-bold px-2"
+                                    style="height: 18px; font-size: 0.62rem !important;"
+                                >
+                                    {{ authStore.user?.role || 'Staff' }}
+                                </v-chip>
+                            </div>
+                            <div class="text-body-2 font-weight-bold text-white text-truncate" style="line-height: 1.25;">
+                                {{ authStore.user?.name || 'Staff Account' }}
+                            </div>
+                            <div
+                                class="text-caption text-truncate"
+                                style="color: rgba(255, 255, 255, 0.65); font-size: 0.7rem !important; line-height: 1.2;"
+                            >
+                                {{ authStore.user?.email || '—' }}
+                            </div>
+                        </div>
+                    </v-sheet>
 
                     <v-btn
                         v-if="isRail"
@@ -117,10 +138,10 @@
                         color="error"
                         size="small"
                         aria-label="Logout"
-                        @click="handleLogout"
+                        @click="openLogoutDialog"
                     >
                         <v-icon icon="mdi-logout" />
-                        <v-tooltip activator="parent" location="end">Logout</v-tooltip>
+                        <v-tooltip activator="parent" location="end">Logout ({{ authStore.user?.name || 'Staff' }})</v-tooltip>
                     </v-btn>
                     <v-btn
                         v-else
@@ -129,7 +150,7 @@
                         block
                         size="small"
                         prepend-icon="mdi-logout"
-                        @click="handleLogout"
+                        @click="openLogoutDialog"
                     >
                         Logout
                     </v-btn>
@@ -169,80 +190,81 @@
             </v-container>
         </v-main>
 
-        <!-- Change Password Dialog -->
-        <v-dialog v-model="passwordDialog" max-width="460" persistent>
+        <!-- Logout Confirmation Dialog -->
+        <v-dialog v-model="logoutDialog" max-width="440" :persistent="loggingOut">
             <v-card class="luxury-card" style="border-top: 4px solid #C6A15B !important;">
                 <v-card-title class="pa-5 d-flex align-center justify-space-between">
                     <div>
                         <div class="text-caption font-weight-bold text-uppercase" style="color: #C6A15B; letter-spacing: 0.12em;">
-                            Account Security
+                            Confirm Sign Out
                         </div>
                         <div class="font-display text-h5 font-weight-bold" style="color: #101D32;">
-                            Change Account Password
+                            Log Out of Account?
                         </div>
                     </div>
-                    <v-btn icon="mdi-close" variant="text" size="small" @click="passwordDialog = false" />
+                    <v-btn icon="mdi-close" variant="text" size="small" :disabled="loggingOut" @click="logoutDialog = false" />
                 </v-card-title>
                 <v-divider style="border-color: #EFECE6;" />
 
                 <v-card-text class="pa-5">
-                    <v-alert v-if="passwordError" type="error" variant="tonal" density="compact" class="mb-4">
-                        {{ passwordError }}
-                    </v-alert>
-                    <v-alert v-if="passwordSuccess" type="success" variant="tonal" density="compact" class="mb-4">
-                        {{ passwordSuccess }}
-                    </v-alert>
+                    <div class="text-body-2 mb-4" style="color: #555555;">
+                        You are currently signed in with the following account:
+                    </div>
 
-                    <v-form ref="passwordFormRef" @submit.prevent="submitPasswordChange">
-                        <v-text-field
-                            v-model="passwordForm.current_password"
-                            label="Current Password *"
-                            :type="showCurrent ? 'text' : 'password'"
-                            prepend-inner-icon="mdi-lock-outline"
-                            :append-inner-icon="showCurrent ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-                            density="comfortable"
-                            :rules="[(v) => !!v || 'Current password is required.']"
-                            class="mb-3"
-                            @click:append-inner="showCurrent = !showCurrent"
-                        />
-                        <v-text-field
-                            v-model="passwordForm.password"
-                            label="New Password *"
-                            :type="showNew ? 'text' : 'password'"
-                            prepend-inner-icon="mdi-lock-plus-outline"
-                            :append-inner-icon="showNew ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-                            density="comfortable"
-                            :rules="newPasswordRules"
-                            hint="At least 8 characters with letters and numbers."
-                            persistent-hint
-                            class="mb-3"
-                            @click:append-inner="showNew = !showNew"
-                        />
-                        <v-text-field
-                            v-model="passwordForm.password_confirmation"
-                            label="Confirm New Password *"
-                            :type="showNew ? 'text' : 'password'"
-                            prepend-inner-icon="mdi-lock-check-outline"
-                            density="comfortable"
-                            :rules="[(v) => v === passwordForm.password || 'Passwords do not match.']"
-                        />
-                    </v-form>
+                    <v-sheet
+                        rounded="lg"
+                        class="pa-4 d-flex align-center ga-3"
+                        color="#F8F7F4"
+                        style="border: 1px solid #E6E4DD;"
+                    >
+                        <v-avatar
+                            color="primary"
+                            size="46"
+                            rounded="lg"
+                            class="flex-shrink-0"
+                            style="border: 1px solid rgba(198, 161, 91, 0.55);"
+                        >
+                            <span class="text-subtitle-2 font-weight-bold" style="color: #C6A15B;">
+                                {{ userInitials }}
+                            </span>
+                        </v-avatar>
+                        <div class="overflow-hidden flex-grow-1">
+                            <div class="d-flex align-center flex-wrap ga-2 mb-1">
+                                <span class="text-subtitle-2 font-weight-bold text-truncate" style="color: #101D32;">
+                                    {{ authStore.user?.name || 'Staff Account' }}
+                                </span>
+                                <v-chip
+                                    size="x-small"
+                                    :color="authStore.isAdmin ? 'primary' : 'secondary'"
+                                    variant="tonal"
+                                    :prepend-icon="authStore.isAdmin ? 'mdi-shield-crown-outline' : 'mdi-account-badge-outline'"
+                                    class="text-capitalize font-weight-bold"
+                                >
+                                    {{ authStore.user?.role || 'Staff' }}
+                                </v-chip>
+                            </div>
+                            <div class="text-caption text-truncate" style="color: #666666;">
+                                <v-icon icon="mdi-email-outline" size="13" class="mr-1" />
+                                {{ authStore.user?.email || '—' }}
+                            </div>
+                        </div>
+                    </v-sheet>
                 </v-card-text>
 
                 <v-divider style="border-color: #EFECE6;" />
                 <v-card-actions class="pa-4">
                     <v-spacer />
-                    <v-btn variant="text" color="primary" :disabled="savingPassword" @click="passwordDialog = false">
-                        Close
+                    <v-btn variant="text" color="primary" :disabled="loggingOut" @click="logoutDialog = false">
+                        Cancel
                     </v-btn>
                     <v-btn
-                        color="primary"
+                        color="error"
                         variant="flat"
-                        :loading="savingPassword"
-                        prepend-icon="mdi-shield-key-outline"
-                        @click="submitPasswordChange"
+                        :loading="loggingOut"
+                        prepend-icon="mdi-logout"
+                        @click="handleLogout"
                     >
-                        Update Password
+                        Confirm Logout
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -251,7 +273,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useDisplay } from 'vuetify';
 import { useAuthStore } from '@/stores/auth';
@@ -276,26 +298,16 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 
-const passwordDialog = ref(false);
-const passwordFormRef = ref(null);
-const savingPassword = ref(false);
-const passwordError = ref('');
-const passwordSuccess = ref('');
-const showCurrent = ref(false);
-const showNew = ref(false);
+const logoutDialog = ref(false);
+const loggingOut = ref(false);
 
-const passwordForm = reactive({
-    current_password: '',
-    password: '',
-    password_confirmation: '',
+const userInitials = computed(() => {
+    const name = (authStore.user?.name || '').trim();
+    if (!name) return 'ST';
+    const parts = name.split(/\s+/).filter(Boolean);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 });
-
-const newPasswordRules = [
-    (v) => !!v || 'New password is required.',
-    (v) => v.length >= 8 || 'Must be at least 8 characters.',
-    (v) => (/[A-Za-z]/.test(v) && /\d/.test(v)) || 'Must include both letters and numbers.',
-    (v) => v !== passwordForm.current_password || 'Must be different from current password.',
-];
 
 const allNavItems = [
     { title: 'Dashboard', icon: 'mdi-view-dashboard-outline', to: '/admin', exact: true },
@@ -329,41 +341,19 @@ function resetIdleTimer() {
     }, IDLE_TIMEOUT_MS);
 }
 
-function openPasswordDialog() {
-    passwordError.value = '';
-    passwordSuccess.value = '';
-    passwordForm.current_password = '';
-    passwordForm.password = '';
-    passwordForm.password_confirmation = '';
-    passwordDialog.value = true;
-}
-
-async function submitPasswordChange() {
-    passwordError.value = '';
-    passwordSuccess.value = '';
-    const { valid } = await passwordFormRef.value.validate();
-    if (!valid) return;
-
-    savingPassword.value = true;
-    try {
-        const res = await authStore.changePassword({ ...passwordForm });
-        passwordSuccess.value = res.message || 'Password updated successfully.';
-        passwordForm.current_password = '';
-        passwordForm.password = '';
-        passwordForm.password_confirmation = '';
-    } catch (error) {
-        const errors = error.response?.data?.errors;
-        passwordError.value = errors
-            ? Object.values(errors).flat().join(' ')
-            : (error.response?.data?.message || 'Could not update password.');
-    } finally {
-        savingPassword.value = false;
-    }
+function openLogoutDialog() {
+    logoutDialog.value = true;
 }
 
 async function handleLogout() {
-    await authStore.logout();
-    await router.push('/staff-portal');
+    loggingOut.value = true;
+    try {
+        await authStore.logout();
+        logoutDialog.value = false;
+        await router.push('/staff-portal');
+    } finally {
+        loggingOut.value = false;
+    }
 }
 
 onMounted(() => {
